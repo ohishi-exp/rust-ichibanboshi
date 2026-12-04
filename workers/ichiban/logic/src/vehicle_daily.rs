@@ -72,6 +72,8 @@ pub struct RawVehicleDailyRow {
     pub request_kind: String,
     /// `最終更新` (`yyyy-mm-dd hh:mi:ss.mmm`)。NULL は `None`。
     pub last_updated: Option<String>,
+    /// `納入年月日` (`yyyy-mm-dd`)。NULL は `None`。
+    pub delivery_date: Option<String>,
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -128,6 +130,12 @@ pub struct VehicleDailyRow {
     pub request_kind: String,
     /// `最終更新` (`yyyy-mm-dd hh:mi:ss.mmm`)。NULL は `null`。休暇日の口と同じ書式。
     pub last_updated: Option<String>,
+    /// `納入年月日` (卸日、`yyyy-mm-dd`)。NULL は `null`。
+    ///
+    /// **`sale_date` (売上年月日) とは別の日付。** 長距離では積んだ日に売上が立ち、
+    /// 卸すのは数日後になる。帰着予定の推定 (nuxt-dtako-admin) が「最後の卸がいつか」を
+    /// 知るために足した。
+    pub delivery_date: Option<String>,
 }
 
 /// Raw 行リストをレスポンス行に変換 (自車/傭車どちらの金額を使うか判定・日付整形)。
@@ -161,6 +169,7 @@ pub fn build_vehicle_daily_rows(raw: &[RawVehicleDailyRow]) -> Vec<VehicleDailyR
                 driver_name: r.driver_name.clone(),
                 request_kind: r.request_kind.clone(),
                 last_updated: r.last_updated.clone(),
+                delivery_date: r.delivery_date.clone(),
             }
         })
         .collect()
