@@ -2,9 +2,11 @@
 //! 経緯と積地・卸地の 2 系統・金額の月計一致ルールの説明はオンプレ版の `src/routes/vehicle_daily.rs` の module doc。
 //!
 //! `vehicle`/`driver`/`customer`/`origin`/`dest` は最低 1 つ必須 (#79、全件スキャン防止)。
+//! ただし絞り込み無しは期間がちょうど 1 日 (`to` = `from` の翌日) のときだけ許す
+//! (点呼簿がある 1 日の全乗務員の運行を引く、ohishi-exp/nuxt-tenko-book#1)。
 //! 判定は [`VehicleDailyQuery::filters`]。
 
-use chrono::NaiveDateTime;
+use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{clamp_limit, normalize_filter};
@@ -200,6 +202,10 @@ pub struct VehicleDailyQuery {
     /// 卸地 (`dest_area_name`/`dest` のいずれかに部分一致)。
     pub dest: Option<String>,
     /// 取得上限件数 (1..=5000、default 500)。
+    ///
+    /// SQL の `TOP n` で**黙って切れる** (切れたことは応答に出ない)。絞り込み無しの
+    /// 1 日分では呼び出し側が `limit=5000` を渡し、返った件数が limit と同じなら
+    /// 切れたとみなすこと (点呼簿 worker がその扱いをする)。
     pub limit: Option<i32>,
 }
 
@@ -218,6 +224,12 @@ pub struct VehicleDailyFilters<'a> {
 impl VehicleDailyQuery {
     /// 絞り込みを正規化する。`vehicle`/`driver`/`customer`/`origin`/`dest` が 1 つも無ければ
     /// `None` (= 400。日付レンジのみでの全件スキャンは SQL Server/Tunnel への負荷が大きい)。
+    ///
+    /// 例外として、絞り込み無しでも `from`/`to` が `YYYY-MM-DD` として読めて `to` が
+    /// `from` のちょうど翌日 (半開区間で 1 日分) なら `Some` を返す (点呼簿、
+    /// ohishi-exp/nuxt-tenko-book#1)。2 日以上・読めない・`to <= from` は `None` のまま。
+    /// この 1 日分では呼び出し側が `limit=5000` を渡し、返った件数が limit と同じなら
+    /// `TOP n` で切れたとみなすこと。
     pub fn filters(&self) -> Option<VehicleDailyFilters<'_>> {
         let f = VehicleDailyFilters {
             vehicle: normalize_filter(&self.vehicle),
@@ -232,9 +244,19 @@ impl VehicleDailyQuery {
             && f.customer.is_none()
             && f.origin.is_none()
             && f.dest.is_none()
+            && !is_one_day(&self.from, &self.to)
         {
             return None;
         }
         Some(f)
+    }
+}
+
+/// 半開区間 `from`..`to` がちょうど 1 日か。どちらかが `YYYY-MM-DD` として読めなければ false。
+fn is_one_day(from: &str, to: &str) -> bool {
+    let parse = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok();
+    match (parse(from), parse(to)) {
+        (Some(f), Some(t)) => f.succ_opt() == Some(t),
+        _ => false,
     }
 }

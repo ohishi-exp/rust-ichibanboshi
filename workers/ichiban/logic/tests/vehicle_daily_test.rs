@@ -157,6 +157,62 @@ fn test_filters_none_when_no_filter() {
     assert_eq!(q.filters(), None);
 }
 
+/// 絞り込み無しは期間がちょうど 1 日のときだけ通る (点呼簿、ohishi-exp/nuxt-tenko-book#1)。
+/// 通れば絞り込みが全部 None であることを確かめて limit を返す。
+fn no_filter_range(from: &str, to: &str) -> Option<i32> {
+    let q = query(&format!(r#"{{"from":"{from}","to":"{to}"}}"#));
+    q.filters().map(|f| {
+        assert_eq!(f, all_none(f.limit));
+        f.limit
+    })
+}
+
+fn all_none(limit: i32) -> VehicleDailyFilters<'static> {
+    VehicleDailyFilters {
+        vehicle: None,
+        driver: None,
+        customer: None,
+        origin: None,
+        dest: None,
+        limit,
+    }
+}
+
+#[test]
+fn test_filters_no_filter_one_day_is_some() {
+    assert_eq!(no_filter_range("2026-12-07", "2026-12-08"), Some(500));
+}
+
+#[test]
+fn test_filters_no_filter_one_day_across_month_is_some() {
+    assert_eq!(no_filter_range("2026-11-30", "2026-12-01"), Some(500));
+}
+
+#[test]
+fn test_filters_no_filter_one_day_keeps_limit() {
+    let q = query(r#"{"from":"2026-12-07","to":"2026-12-08","limit":5000}"#);
+    assert_eq!(q.filters(), Some(all_none(5000)));
+}
+
+#[test]
+fn test_filters_no_filter_two_days_is_none() {
+    assert_eq!(no_filter_range("2026-12-07", "2026-12-09"), None);
+}
+
+#[test]
+fn test_filters_no_filter_same_day_is_none() {
+    assert_eq!(no_filter_range("2026-12-07", "2026-12-07"), None);
+    // to < from も通さない
+    assert_eq!(no_filter_range("2026-12-08", "2026-12-07"), None);
+}
+
+#[test]
+fn test_filters_no_filter_unreadable_date_is_none() {
+    assert_eq!(no_filter_range("a", "b"), None);
+    assert_eq!(no_filter_range("2026-12-07", "x"), None);
+    assert_eq!(no_filter_range("2026/12/07", "2026/12/08"), None);
+}
+
 #[test]
 fn test_filters_none_when_all_blank() {
     // 空白だけの値は絞り込みなし扱い → 400
