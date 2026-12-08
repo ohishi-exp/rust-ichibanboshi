@@ -7,7 +7,8 @@
 //! - `GET /api/employees`・`/api/vehicles`・`/api/sales/departments`・`/api/sales/vehicle-daily`・
 //!   `/api/costs/vehicle-daily` — オンプレ版と同じ path・クエリ・JSON (`ListResponse` は `ApiResponse` と同じ形)
 //!
-//! 失敗はクエリの不備が 400 (本文なし、オンプレ版と同じ判定)、SQL Server までの失敗が 502
+//! 失敗はクエリの不備が 400 (本文なし、オンプレ版と同じ判定。vehicle-daily の絞り込み無し 1 日分だけ違う)、
+//! SQL Server までの失敗が 502
 //! `{"ok":false,"stage":…,"kind":…}`。応答にもログにもエラーの生文言・ホスト・ポート・ユーザー名を出さない
 //! (ログは口・stage・失敗の種類 `ErrKind`・所要ミリ秒だけ)。
 
@@ -92,7 +93,11 @@ async fn dispatch(env: &Env, route: Route, query: &str) -> Result<String, Failur
     }
 }
 
-/// `GET /api/sales/vehicle-daily`。オンプレ版 `src/routes/vehicle_daily.rs` の `vehicle_daily` と同じ判定と bind の順。
+/// `GET /api/sales/vehicle-daily`。オンプレ版 `src/routes/vehicle_daily.rs` の `vehicle_daily` と同じ bind の順。
+/// 判定もオンプレ版と同じだが、**絞り込み無しの 1 日分 (`to` = `from` の翌日) だけはオンプレ版と違い
+/// 400 にしない** (点呼簿、ohishi-exp/nuxt-tenko-book#1。`VehicleDailyQuery::filters`)。
+/// その 1 日分は `TOP n` で黙って切れるので、呼び出し側が limit=5000 を渡し、
+/// 返った件数が limit と同じなら切れたとみなすこと。
 async fn vehicle_daily(env: &Env, query: &str) -> Result<String, Failure> {
     let q: VehicleDailyQuery =
         serde_urlencoded::from_str(query).map_err(|_| Failure::BadRequest)?;
