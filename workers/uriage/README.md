@@ -56,7 +56,9 @@ job (month × 営業所、直列) ごとに SQL Server → 集計 → D1 の 1 b
 
 - **masters は日単位で見る** (オンプレ版は月末日の 1 回)。月の途中で営業所を移る人は、CakePHP の「売上表示変更」で前の営業所の行に
   退社日 (= 前の営業所の最終日) を入れ、新しい営業所の行を別に持つ。月末・月初の masters が違えば変わり目を二分探索し、
-  変わった営業所だけ期間ごとに SQL を流す。CakePHP に「始まりの日」は無いので、新しい営業所には移る前の日もその人が居る扱いになる
+  変わった営業所だけ期間ごとに SQL を流す。同じ人が複数の営業所に居る日は、
+  退社日の早い順 (空欄は最後) に並べた最初の営業所だけに入れる (`keep_first_office`。masters-json の `retire_dates` を使う)。
+  verify は CakePHP の `$sum` と比べる口なのでこの判定をしない (移る前の日は新しい営業所にも入ったまま比べる)
 - **備考2「売上 A→B」の行は、B の居る営業所へ部門に関係なく取り込む** (SQL の Case 6 + `keep_transferred`。CakePHP の
   `make_yosha_sql_uriage_to` と同じ)
 - 検査の順は **認可 (403 / 503) → Query (400) → binding (D1 = 503 `binding:missing`、他は 503 `binding:<binding 名>`) → I/O**

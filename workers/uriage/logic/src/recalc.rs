@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::api::{RecalcJobResult, RecalcQuery, RecalcResponse};
 use crate::cakephp::OfficeMasters;
-use crate::cakephp::{CakephpError, EditableMonthsResponse, MastersResponse};
+use crate::cakephp::{keep_first_office, CakephpError, EditableMonthsResponse, MastersResponse};
 use crate::compute::{
     compute_person_partner_sum_by_day, compute_person_sum_by_day, PartnerAccum, PersonAccum,
     PersonPartnerKey, UriageRow,
@@ -115,11 +115,13 @@ impl Timeline {
         self.known.insert(i, masters.offices);
     }
 
-    /// 営業所ごとの期間 (id 昇順)。その営業所の masters が変わらなければ 1 つ。
+    /// 営業所ごとの期間 (id 昇順)。同じ人が複数の営業所に居る日は [`keep_first_office`] で 1 つに決める。その営業所の masters が変わらなければ 1 つ。
     pub fn offices(&self) -> BTreeMap<i64, Vec<Period<OfficeMasters>>> {
         let mut out: BTreeMap<i64, Vec<Period<OfficeMasters>>> = BTreeMap::new();
         for (i, offices) in &self.known {
-            for (k, om) in offices {
+            let mut offices = offices.clone();
+            keep_first_office(&mut offices);
+            for (k, om) in &offices {
                 let Ok(id) = k.parse::<i64>() else { continue };
                 let day = &self.days[*i];
                 let periods = out.entry(id).or_default();

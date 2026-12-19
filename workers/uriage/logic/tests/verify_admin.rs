@@ -53,6 +53,7 @@ fn office(bumon: &[&str]) -> OfficeMasters {
     OfficeMasters {
         display_name: "本社".to_string(),
         persons: HashMap::from([("1499".to_string(), "青井".to_string())]),
+        retire_dates: HashMap::new(),
         other: HashMap::new(),
         bumon: bumon.iter().map(|b| b.to_string()).collect(),
     }

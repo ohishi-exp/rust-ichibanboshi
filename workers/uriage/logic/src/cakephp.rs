@@ -34,6 +34,9 @@ pub struct OfficeMasters {
     /// 入力担当C (string keys、CakePHP 側 JSON 仕様) → 担当者名
     #[serde(default, deserialize_with = "map_or_empty_list")]
     pub persons: HashMap<String, String>,
+    /// 入力担当C → 退社日 (`YYYY-MM-DD`、その営業所の最終日)。空欄の人は入らない。渡さない CakePHP なら空
+    #[serde(default, deserialize_with = "map_or_empty_list")]
+    pub retire_dates: HashMap<String, String>,
     /// 稼動部門コード → 営業所名 (別営業所判定)
     #[serde(default, deserialize_with = "map_or_empty_list")]
     pub other: HashMap<String, String>,
@@ -94,6 +97,31 @@ pub struct EditableMonthsResponse {
 pub struct PrintJsonResponse {
     #[serde(default)]
     pub sum: serde_json::Value,
+}
+
+/// 同じ人 (入力担当C) が複数の営業所に居るとき、退社日の早い順 (空欄は最後) に並べた最初の営業所だけに残す。
+/// masters はその日に退社日が過ぎていない行だけなので、最初の行がその日の所属。最初が同順 (どちらも空欄の兼務など) なら全部残す。
+pub fn keep_first_office(offices: &mut HashMap<String, OfficeMasters>) {
+    // None (空欄) が最後に来るよう、空欄かどうかを先に比べる
+    let end = |om: &OfficeMasters, code: &str| {
+        let date = om.retire_dates.get(code).cloned();
+        (date.is_none(), date)
+    };
+    let mut first: HashMap<String, (bool, Option<String>)> = HashMap::new();
+    for om in offices.values() {
+        for code in om.persons.keys() {
+            let e = end(om, code);
+            let f = first.entry(code.clone()).or_insert_with(|| e.clone());
+            *f = e.min(f.clone());
+        }
+    }
+    for om in offices.values_mut() {
+        let keep: Vec<String> = (om.persons.keys())
+            .filter(|code| end(om, code) == first[*code])
+            .cloned()
+            .collect();
+        om.persons.retain(|code, _| keep.contains(code));
+    }
 }
 
 /// `MastersResponse.offices` (HashMap<String, _>) から i64 key で OfficeMasters を引く。
@@ -287,6 +315,7 @@ mod tests {
         let mut m = OfficeMasters {
             display_name: "x".into(),
             persons: HashMap::new(),
+            retire_dates: HashMap::new(),
             other: HashMap::new(),
             bumon: vec![],
         };
@@ -308,6 +337,7 @@ mod tests {
             OfficeMasters {
                 display_name: "本社".to_string(),
                 persons: HashMap::new(),
+                retire_dates: HashMap::new(),
                 other: HashMap::new(),
                 bumon: vec!["010".to_string()],
             },
@@ -317,6 +347,7 @@ mod tests {
             OfficeMasters {
                 display_name: "宮崎".to_string(),
                 persons: HashMap::new(),
+                retire_dates: HashMap::new(),
                 other: HashMap::new(),
                 bumon: vec!["015".to_string()],
             },

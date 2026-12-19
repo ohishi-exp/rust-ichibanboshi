@@ -55,6 +55,7 @@ fn office(name: &str, bumon: &[&str]) -> OfficeMasters {
     OfficeMasters {
         display_name: name.to_string(),
         persons: HashMap::from([("1499".to_string(), "青井".to_string())]),
+        retire_dates: HashMap::new(),
         other: HashMap::new(),
         bumon: bumon.iter().map(|b| b.to_string()).collect(),
     }
@@ -189,6 +190,70 @@ fn a_mid_month_move_splits_only_that_office() {
         assert!(offices[&1][0].masters.persons.contains_key("1364"));
         assert!(!offices[&1][1].masters.persons.contains_key("1364"));
     }
+}
+
+/// 退社日付きの masters。`rows` = (営業所, 入力担当C, 退社日。空 = 空欄)。`date` に過ぎた行は CakePHP と同じく落とす。
+fn dated(rows: &[(&str, &str, &str)], date: &str) -> MastersResponse {
+    let mut m = masters(&["1", "8", "10"]);
+    for om in m.offices.values_mut() {
+        om.persons.clear();
+    }
+    for (id, code, end) in rows {
+        if !end.is_empty() && *end < date {
+            continue;
+        }
+        let om = m.offices.get_mut(*id).unwrap();
+        om.persons.insert(code.to_string(), "山﨑智".to_string());
+        if !end.is_empty() {
+            om.retire_dates.insert(code.to_string(), end.to_string());
+        }
+    }
+    m
+}
+
+/// その月に `code` が居る営業所と期間。
+fn where_is(rows: &[(&str, &str, &str)], month: &str, code: &str) -> Vec<(i64, String, String)> {
+    let (t, _) = fill(month, |date| dated(rows, date));
+    let mut out = Vec::new();
+    for (id, periods) in t.offices() {
+        for p in periods {
+            if p.masters.persons.contains_key(code) {
+                out.push((id, p.from, p.to));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_person_in_two_offices_belongs_to_the_row_that_ends_first() {
+    let at = |id, from: &str, to: &str| (id, from.to_string(), to.to_string());
+    let rows = [("10", "1364", ""), ("1", "1364", "2026-08-16")];
+    let june = where_is(&rows, "2026-06", "1364");
+    assert_eq!(june, [at(1, "2026-06-01", "2026-06-30")]);
+    let august = where_is(&rows, "2026-08", "1364");
+    let want = [
+        at(1, "2026-08-01", "2026-08-16"),
+        at(10, "2026-08-17", "2026-08-31"),
+    ];
+    assert_eq!(august, want);
+    let september = where_is(&rows, "2026-09", "1364");
+    assert_eq!(september, [at(10, "2026-09-01", "2026-09-30")]);
+    // 1 か月に 2 回移っても、終わる順に 1 つずつ当たる
+    let rows = [
+        ("1", "1364", ""),
+        ("8", "1364", "2026-08-20"),
+        ("10", "1364", "2026-08-05"),
+    ];
+    let want = [
+        at(1, "2026-08-21", "2026-08-31"),
+        at(8, "2026-08-06", "2026-08-20"),
+        at(10, "2026-08-01", "2026-08-05"),
+    ];
+    assert_eq!(where_is(&rows, "2026-08", "1364"), want);
+    // どちらも空欄 (兼務) は両方に残る
+    let rows = [("1", "1364", ""), ("10", "1364", "")];
+    assert_eq!(where_is(&rows, "2026-08", "1364").len(), 2);
 }
 
 #[test]
