@@ -114,7 +114,7 @@ pub fn sum_unreadable() -> Reply {
     Reply::upstream("cakephp", "sum")
 }
 
-/// 営業所の SQL Server に流す SQL (`@P1` = `@P2` = 検証日)。部門が英数字に絞って空なら `None` (= 0 行。接続の後に見る)。
+/// 営業所の SQL Server に流す SQL (`@P1` = 下限、`@P2` = 上限。verify は両方とも検証日。recalc も使う)。部門が英数字に絞って空なら `None` (= 0 行。接続の後に見る)。
 pub fn rows_sql(office: &OfficeMasters) -> Option<String> {
     let persons: Vec<i32> = office.persons_as_int_map().into_keys().collect();
     uriage_rows_sql(&office.bumon, &persons)

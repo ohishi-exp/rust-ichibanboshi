@@ -51,9 +51,14 @@ verify・verify-debug の bumon が空の営業所は、verify は検証せず 2
 
 ### recalc
 
-段取りはオンプレ版 (root の `src/routes/uriage.rs` の `recalc`) と同じ: editable months → 月ごとに masters (月末日) →
-job (month × 営業所、直列) ごとに SQL Server 1 本 → 集計 → D1 の 1 batch (原子的) → R2 に raw を put → `r2_synced`。
+段取りはオンプレ版 (root の `src/routes/uriage.rs` の `recalc`) と同じ: editable months → 月ごとに masters →
+job (month × 営業所、直列) ごとに SQL Server → 集計 → D1 の 1 batch (原子的) → R2 に raw を put → `r2_synced`。
 
+- **masters は日単位で見る** (オンプレ版は月末日の 1 回)。月の途中で営業所を移る人は、CakePHP の「売上表示変更」で前の営業所の行に
+  退社日 (= 前の営業所の最終日) を入れ、新しい営業所の行を別に持つ。月末・月初の masters が違えば変わり目を二分探索し、
+  変わった営業所だけ期間ごとに SQL を流す。CakePHP に「始まりの日」は無いので、新しい営業所には移る前の日もその人が居る扱いになる
+- **備考2「売上 A→B」の行は、B の居る営業所へ部門に関係なく取り込む** (SQL の Case 6 + `keep_transferred`。CakePHP の
+  `make_yosha_sql_uriage_to` と同じ)
 - 検査の順は **認可 (403 / 503) → Query (400) → binding (D1 = 503 `binding:missing`、他は 503 `binding:<binding 名>`) → I/O**
 - editable months の失敗は 502 `cakephp:<request|timeout|status:N|json>`。SQL を流す job が 12 を超えたら 422 `jobs:too_many`
   (masters を全部取ってから数え、SQL Server・D1 には触らない)

@@ -13,10 +13,11 @@ use uriage_logic::compute::{PartnerAccum, PartnerKind, PersonAccum, PersonPartne
 use uriage_logic::d1::{Bind, Stmt, SCHEMA_SQL};
 use uriage_logic::recalc::{
     check_jobs, daily_rows, month_range, outside_editable, partner_rows, plan_month, put_needed,
-    response, target_months, timestamp, Job, Step, BUMON_EMPTY, COMPUTED_SQL, DAILY_DELETE_SQL,
-    DAILY_INSERT_SQL, MAX_JOBS, PARTNER_DELETE_SQL, PARTNER_INSERT_SQL,
+    response, target_months, timestamp, Job, Period, Step, Timeline, BUMON_EMPTY, COMPUTED_SQL,
+    DAILY_DELETE_SQL, DAILY_INSERT_SQL, MAX_JOBS, PARTNER_DELETE_SQL, PARTNER_INSERT_SQL,
 };
 use uriage_logic::routes::Reply;
+use uriage_logic::verify::rows_sql;
 use uriage_logic::write_auth::{authorize, WRITE_TOKEN_BINDING, WRITE_TOKEN_HEADER};
 
 // ── 認可 ──
@@ -127,24 +128,148 @@ fn runs(steps: &[Step]) -> Vec<i64> {
         .collect()
 }
 
+fn period(from: &str, to: &str, masters: OfficeMasters) -> Period<OfficeMasters> {
+    Period {
+        from: from.to_string(),
+        to: to.to_string(),
+        masters,
+    }
+}
+
+fn span(periods: &[Period<OfficeMasters>]) -> Vec<(&str, &str)> {
+    periods
+        .iter()
+        .map(|p| (p.from.as_str(), p.to.as_str()))
+        .collect()
+}
+
+/// `at(日)` を CakePHP の応答として Timeline を埋める。取りに行った日も返す。
+fn fill(month: &str, at: impl Fn(&str) -> MastersResponse) -> (Timeline, Vec<String>) {
+    let mut t = Timeline::new(month);
+    let mut asked = Vec::new();
+    while let Some((i, date)) = t.next() {
+        let m = at(date);
+        asked.push(date.to_string());
+        t.set(i, m);
+    }
+    (t, asked)
+}
+
+fn constant(month: &str, m: &MastersResponse) -> Timeline {
+    let (t, asked) = fill(month, |_| m.clone());
+    assert_eq!(asked.len(), 2);
+    t
+}
+
+/// 本社 (1) の山﨑智 (1364) が `last` まで在籍し、諸富 (10) には始めから居る masters。
+fn moved(last: &str, date: &str) -> MastersResponse {
+    let mut m = masters(&["1", "10"]);
+    let yama = || ("1364".to_string(), "山﨑智".to_string());
+    m.offices.get_mut("10").unwrap().persons.extend([yama()]);
+    if date <= last {
+        m.offices.get_mut("1").unwrap().persons.extend([yama()]);
+    }
+    m
+}
+
+#[test]
+fn a_mid_month_move_splits_only_that_office() {
+    // どの日に変わっても、変わり目の前日と当日で割れる
+    for d in 1..31 {
+        let last = format!("2026-08-{d:02}");
+        let (t, asked) = fill("2026-08", |date| moved(&last, date));
+        assert!(asked.len() <= 7, "{last}: {asked:?}");
+        let offices = t.offices();
+        let next = format!("2026-08-{:02}", d + 1);
+        assert_eq!(
+            span(&offices[&1]),
+            [("2026-08-01", last.as_str()), (&next, "2026-08-31")]
+        );
+        assert_eq!(span(&offices[&10]), [("2026-08-01", "2026-08-31")]);
+        assert!(offices[&1][0].masters.persons.contains_key("1364"));
+        assert!(!offices[&1][1].masters.persons.contains_key("1364"));
+    }
+}
+
+#[test]
+fn two_moves_in_a_month_make_three_periods() {
+    let (t, _) = fill("2026-08", |date| {
+        let mut m = moved("2026-08-15", date);
+        if date <= "2026-08-20" {
+            let p = &mut m.offices.get_mut("1").unwrap().persons;
+            p.insert("1698".to_string(), "山﨑智".to_string());
+        }
+        m
+    });
+    let want = [
+        ("2026-08-01", "2026-08-15"),
+        ("2026-08-16", "2026-08-20"),
+        ("2026-08-21", "2026-08-31"),
+    ];
+    assert_eq!(span(&t.offices()[&1]), want);
+}
+
+#[test]
+fn a_timeline_of_a_malformed_month_asks_nothing() {
+    let t = Timeline::new("2026-13");
+    assert_eq!(t.next(), None);
+    assert!(t.offices().is_empty());
+}
+
+#[test]
+fn each_period_is_summed_with_its_own_persons() {
+    let (t, _) = fill("2026-08", |date| moved("2026-08-15", date));
+    let steps = plan_month("2026-08", Ok(t), Some(1));
+    let [Step::Run(j)] = &steps[..] else { panic!() };
+    let yama = |date: &str, kingaku| UriageRow {
+        nyuryoku_tanto_c: 1364,
+        ..row(date, kingaku)
+    };
+    let rows = [
+        vec![yama("2026-08-15", 100)],
+        vec![yama("2026-08-16", 200), row("2026-08-17", 300)],
+    ];
+    let b = j.bucket(&rows, "2026-09-01T00:00:00Z");
+    // 8/16 以降の山﨑智は本社に入らない。raw には全行が残る
+    assert_eq!((b.row_count, b.daily_count_cal), (3, 2));
+    assert_eq!(
+        json_rows(&b.statements[1]),
+        json!([
+            ["2026-08-15", "山﨑智", 100, 0, 1, 100, 0, 1],
+            ["2026-08-17", "青井", 300, 0, 1, 300, 0, 1]
+        ])
+    );
+    let partners = json_rows(&b.statements[5]);
+    let partners = partners.as_array().unwrap();
+    assert!(!partners.is_empty() && partners.iter().all(|r| r[0] != "2026-08-16"));
+}
+
 #[test]
 fn plan_month_lists_offices_in_id_order() {
     let m = masters(&["9", "1", "x", "10"]);
-    let steps = plan_month("2026-06", "2026-06-01", "2026-06-30", Ok(m), None);
+    let steps = plan_month("2026-06", Ok(constant("2026-06", &m)), None);
     // 数でない key は落とす。id 昇順
     assert_eq!(runs(&steps), [1, 9, 10]);
     let Step::Run(job) = &steps[0] else { panic!() };
     assert_eq!(
-        (job.month.as_str(), job.from.as_str(), job.to.as_str()),
-        ("2026-06", "2026-06-01", "2026-06-30")
+        (job.month.as_str(), span(&job.periods)),
+        ("2026-06", vec![("2026-06-01", "2026-06-30")])
     );
 }
 
 #[test]
 fn plan_month_with_one_office() {
-    let steps = plan_month("2026-06", "a", "b", Ok(masters(&["1", "9"])), Some(9));
+    let steps = plan_month(
+        "2026-06",
+        Ok(constant("2026-06", &masters(&["1", "9"]))),
+        Some(9),
+    );
     assert_eq!(runs(&steps), [9]);
-    let steps = plan_month("2026-06", "a", "b", Ok(masters(&["1"])), Some(7));
+    let steps = plan_month(
+        "2026-06",
+        Ok(constant("2026-06", &masters(&["1"]))),
+        Some(7),
+    );
     let [Step::Done(skipped)] = &steps[..] else {
         panic!()
     };
@@ -160,7 +285,7 @@ fn plan_month_with_one_office() {
 
 #[test]
 fn plan_month_without_masters_is_one_failed_job() {
-    let steps = plan_month("2026-06", "a", "b", Err(CakephpError::Status(500)), Some(1));
+    let steps = plan_month("2026-06", Err(CakephpError::Status(500)), Some(1));
     let [Step::Done(failed)] = &steps[..] else {
         panic!()
     };
@@ -172,17 +297,15 @@ fn plan_month_without_masters_is_one_failed_job() {
 fn more_than_max_jobs_is_422() {
     let ids: Vec<String> = (1..=MAX_JOBS).map(|i| i.to_string()).collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-    let mut steps = plan_month("2026-06", "a", "b", Ok(masters(&ids)), None);
+    let mut steps = plan_month("2026-06", Ok(constant("2026-06", &masters(&ids))), None);
     // Done (failed / skipped) は数えない
+    steps.extend(plan_month("2026-07", Err(CakephpError::Json), None));
+    assert_eq!(check_jobs(&steps), Ok(()));
     steps.extend(plan_month(
         "2026-07",
-        "a",
-        "b",
-        Err(CakephpError::Json),
+        Ok(constant("2026-07", &masters(&["1"]))),
         None,
     ));
-    assert_eq!(check_jobs(&steps), Ok(()));
-    steps.extend(plan_month("2026-07", "a", "b", Ok(masters(&["1"])), None));
     let too_many = check_jobs(&steps).unwrap_err();
     assert_eq!(
         (too_many.status, too_many.body.as_str()),
@@ -195,9 +318,7 @@ fn job(bumon: &[&str]) -> Job {
     Job {
         month: "2026-06".to_string(),
         eigyosho_id: 1,
-        from: "2026-06-01".to_string(),
-        to: "2026-06-30".to_string(),
-        masters: office("本社", bumon),
+        periods: vec![period("2026-06-01", "2026-06-30", office("本社", bumon))],
     }
 }
 
@@ -216,10 +337,10 @@ fn job_results_and_sql() {
     );
     assert!(!j.bumon_empty());
     assert!(job(&[]).bumon_empty());
-    let sql = j.sql().unwrap();
+    let sql = rows_sql(&j.periods[0].masters).unwrap();
     assert!(sql.contains("'010'") && sql.contains("1499"));
     // 英数字に絞って空なら SQL を流さない (= 0 行)
-    assert_eq!(job(&["0-1"]).sql(), None);
+    assert_eq!(rows_sql(&office("本社", &["0-1"])), None);
 }
 
 // ── bucket の文 ──
@@ -250,7 +371,7 @@ fn json_rows(s: &Stmt) -> Value {
 fn bucket_statements_are_one_batch_of_nine() {
     let j = job(&["010"]);
     let rows = [row("2026-06-02", 2000), row("2026-06-01", 1000)];
-    let b = j.bucket(&rows, "2026-07-01T00:00:00Z");
+    let b = j.bucket(&[rows.to_vec()], "2026-07-01T00:00:00Z");
     assert_eq!(b.key, "uriage/2026-06/eigyosho-1.ndjson.gz");
     assert_eq!(b.fingerprint.len(), 64);
     assert_eq!(
@@ -487,17 +608,20 @@ fn bucket_batch_replaces_the_rows_of_the_bucket() {
     };
     batch(
         &mut conn,
-        &other.bucket(&[row("2026-06-01", 5)], "t0").statements,
+        &other.bucket(&[vec![row("2026-06-01", 5)]], "t0").statements,
     );
 
     batch(
         &mut conn,
-        &j.bucket(&[row("2026-06-01", 1000), row("2026-06-02", 2000)], "t1")
-            .statements,
+        &j.bucket(
+            &[vec![row("2026-06-01", 1000), row("2026-06-02", 2000)]],
+            "t1",
+        )
+        .statements,
     );
     batch(
         &mut conn,
-        &j.bucket(&[row("2026-06-03", 3000)], "t2").statements,
+        &j.bucket(&[vec![row("2026-06-03", 3000)]], "t2").statements,
     );
     let daily = query_rows(
         &conn,
@@ -617,7 +741,7 @@ fn upsert_keeps_the_sync_state_while_the_fingerprint_is_unchanged() {
     let mut conn = db();
     let j = job(&["010"]);
     let rows = [row("2026-06-01", 1000)];
-    let b = j.bucket(&rows, "t1");
+    let b = j.bucket(&[rows.to_vec()], "t1");
     let (fp, key) = (b.fingerprint.clone(), b.key.clone());
     batch(&mut conn, &b.statements);
     assert_eq!(
@@ -637,14 +761,14 @@ fn upsert_keeps_the_sync_state_while_the_fingerprint_is_unchanged() {
     let existing = select(&conn, &j.existing_statement());
     assert_eq!(existing, [[json!(fp), json!("r2_synced")]]);
     assert!(!put_needed(&existing, &fp));
-    batch(&mut conn, &j.bucket(&rows, "t2").statements);
+    batch(&mut conn, &j.bucket(&[rows.to_vec()], "t2").statements);
     assert_eq!(
         job_row(&conn),
         json!(["r2_synced", fp, fp, key, "t1", "t2", "t1", "t1s", null])
     );
 
     // 中身が変わった: computed・r2_synced_at は NULL・fingerprint_changed_at は今
-    let changed = j.bucket(&[row("2026-06-01", 1001)], "t3");
+    let changed = j.bucket(&[vec![row("2026-06-01", 1001)]], "t3");
     let fp2 = changed.fingerprint.clone();
     assert_ne!(fp, fp2);
     assert!(put_needed(&select(&conn, &j.existing_statement()), &fp2));
@@ -657,7 +781,7 @@ fn upsert_keeps_the_sync_state_while_the_fingerprint_is_unchanged() {
     // put が失敗したまま同じ行でもう一度: computed のまま (次の recalc で置き直す)
     batch(
         &mut conn,
-        &j.bucket(&[row("2026-06-01", 1001)], "t4").statements,
+        &j.bucket(&[vec![row("2026-06-01", 1001)]], "t4").statements,
     );
     assert_eq!(
         job_row(&conn),
@@ -671,7 +795,7 @@ fn a_success_after_a_failure_with_the_same_fingerprint_is_computed_again() {
     let mut conn = db();
     let j = job(&["010"]);
     let rows = [row("2026-06-01", 1000)];
-    let b = j.bucket(&rows, "t1");
+    let b = j.bucket(&[rows.to_vec()], "t1");
     let (fp, key) = (b.fingerprint.clone(), b.key.clone());
     batch(&mut conn, &b.statements);
     batch(&mut conn, &[j.synced_statement("t1s")]);
@@ -698,7 +822,7 @@ fn a_success_after_a_failure_with_the_same_fingerprint_is_computed_again() {
     assert!(put_needed(&select(&conn, &j.existing_statement()), &fp));
 
     // 同じ fingerprint で成功: オンプレ版は failed を保ってしまうが、Worker は computed に戻す
-    batch(&mut conn, &j.bucket(&rows, "t3").statements);
+    batch(&mut conn, &j.bucket(&[rows.to_vec()], "t3").statements);
     assert_eq!(
         job_row(&conn),
         json!(["computed", fp, fp, key, "t1", "t3", "t1", "t1s", null])

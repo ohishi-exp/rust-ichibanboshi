@@ -176,6 +176,12 @@ pub struct RowDecision {
     pub yosha_sum: i64,
 }
 
+/// 備考2「(売上) A→B」の B (振替先の担当者名)。矢印が無ければ `None`。
+pub fn transfer_to(biko2: &str) -> Option<String> {
+    let cleaned = strip_uriage_prefix(biko2);
+    ARROW_RE.captures(&cleaned).map(|c| c[2].to_string())
+}
+
 /// `compute_person_sum` の戻り値。PHP では `['sum' => ..., 'rows' => ...]`。
 #[derive(Debug, Clone, Serialize)]
 pub struct PersonSumResult {

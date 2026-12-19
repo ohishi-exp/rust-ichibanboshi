@@ -125,7 +125,10 @@ async fn run(
         .map_err(|e| Reply::failure(503, "sqlserver", &sql::label(&e)))?;
     let rows = match rows_sql(office) {
         None => Ok(Vec::new()),
-        Some(s) => sql::uriage_rows(&mut conn, &s, &q.date, &q.date).await,
+        Some(s) => {
+            let persons = office.persons_as_int_map();
+            sql::uriage_rows(&mut conn, &s, &q.date, &q.date, &persons).await
+        }
     };
     let _ = conn.close().await;
     let rows = rows.map_err(|e| Reply::failure(500, "sqlserver", &sql::label(&e)))?;

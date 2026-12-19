@@ -3,8 +3,8 @@
 //! 検査の順は **認可 → 入力 → binding → I/O**:
 //! token (`X-Uriage-Write-Token`、無い・違う = 403、secret が読めない = 503) → Query (400) →
 //! binding (D1 = 503 `binding:missing`、R2・CakePHP の VPC・SQL Server の VPC = 503 `binding:<名前>`) →
-//! editable months (失敗 = 502 `cakephp:<種類>`) → 月ごとに masters (月末日) → job 数 (> 12 = 422。SQL Server・D1 に触らない) →
-//! job ごとに (直列) SQL Server 1 本 → 集計 → D1 の 1 batch → R2 の put → `r2_synced`。
+//! editable months (失敗 = 502 `cakephp:<種類>`) → 月ごとに masters (日単位の移り変わり) → job 数 (> 12 = 422。SQL Server・D1 に触らない) →
+//! job ごとに (直列) SQL Server (担当者が変わった期間ごとに 1 本) → 集計 → D1 の 1 batch → R2 の put → `r2_synced`。
 //!
 //! job の中の失敗はオンプレ版と同じく 200 の応答の `jobs[].status = "failed"` (error は `stage:kind` だけ) と recalc_jobs の failed。
 //! TDS の接続は 1 リクエスト 1 本を job 間で使い回し、接続・クエリが失敗した後の job は張り直す。
@@ -12,14 +12,15 @@
 //! 純粋部分 (段取り・文・判定) は uriage-logic の `recalc`。
 
 use uriage_logic::api::{RecalcJobResult, RecalcQuery};
-use uriage_logic::cakephp::CAKEPHP_VPC_BINDING;
+use uriage_logic::cakephp::{CakephpError, CAKEPHP_VPC_BINDING};
 use uriage_logic::d1::{Stmt, D1_BINDING};
 use uriage_logic::raw::gzip;
 use uriage_logic::recalc::{
     check_jobs, month_range, outside_editable, plan_month, put_needed, response, target_months,
-    timestamp, Bucket, Job, Step, BUMON_EMPTY, R2_BINDING, RAW_CONTENT_TYPE,
+    timestamp, Bucket, Job, Step, Timeline, BUMON_EMPTY, R2_BINDING, RAW_CONTENT_TYPE,
 };
 use uriage_logic::routes::Reply;
+use uriage_logic::verify::rows_sql;
 use uriage_logic::write_auth::{authorize, WRITE_TOKEN_BINDING, WRITE_TOKEN_HEADER};
 use vpc_tds::Conn;
 use worker::{
@@ -90,10 +91,9 @@ async fn recalc(env: &Env, io: &Io, q: &RecalcQuery) -> Reply {
     for month in &months {
         match month_range(month) {
             Err(failed) => steps.push(Step::Done(*failed)),
-            Ok((from, to, date)) => {
-                // masters を「月末日」基準で取得 (人事異動等は月跨ぎでは想定外)
-                let masters = cakephp::masters(&io.cakephp, &date).await;
-                steps.extend(plan_month(month, &from, &to, masters, q.eigyosho_id));
+            Ok(_) => {
+                let timeline = timeline(&io.cakephp, month).await;
+                steps.extend(plan_month(month, timeline, q.eigyosho_id));
             }
         }
     }
@@ -116,6 +116,16 @@ async fn recalc(env: &Env, io: &Io, q: &RecalcQuery) -> Reply {
     Reply::ok(response(months, count, calculated_at, jobs))
 }
 
+/// 1 か月の masters の移り変わり (変わりが無ければ取得は月末と月初の 2 回)。1 回でも失敗したら月ごと失敗。
+async fn timeline(cakephp: &Fetcher, month: &str) -> Result<Timeline, CakephpError> {
+    let mut t = Timeline::new(month);
+    while let Some((i, date)) = t.next() {
+        let masters = cakephp::masters(cakephp, date).await?;
+        t.set(i, masters);
+    }
+    Ok(t)
+}
+
 /// 1 job (month × 営業所)。
 async fn run_job(
     env: &Env,
@@ -134,21 +144,25 @@ async fn run_job(
             Err(e) => return fail(io, job, &format!("sqlserver:{}", sql::label(&e)), at).await,
         }
     }
-    let rows = match (job.sql(), conn.as_mut()) {
-        // 部門が英数字に絞って空 = 0 行 (接続の後に見る。オンプレ版と同じ順)
-        (None, _) => Vec::new(),
-        (Some(s), Some(c)) => match sql::uriage_rows(c, &s, &job.from, &job.to).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                // 失敗した接続は捨てて、次の job で張り直す
-                if let Some(c) = conn.take() {
-                    let _ = c.close().await;
+    let mut rows = Vec::with_capacity(job.periods.len());
+    for p in &job.periods {
+        let persons = p.masters.persons_as_int_map();
+        rows.push(match (rows_sql(&p.masters), conn.as_mut()) {
+            // 部門が英数字に絞って空 = 0 行 (接続の後に見る。オンプレ版と同じ順)
+            (None, _) => Vec::new(),
+            (Some(s), Some(c)) => match sql::uriage_rows(c, &s, &p.from, &p.to, &persons).await {
+                Ok(rows) => rows,
+                Err(e) => {
+                    // 失敗した接続は捨てて、次の job で張り直す
+                    if let Some(c) = conn.take() {
+                        let _ = c.close().await;
+                    }
+                    return fail(io, job, &format!("sqlserver:{}", sql::label(&e)), at).await;
                 }
-                return fail(io, job, &format!("sqlserver:{}", sql::label(&e)), at).await;
-            }
-        },
-        (Some(_), None) => return fail(io, job, "sqlserver:connect:other", at).await,
-    };
+            },
+            (Some(_), None) => return fail(io, job, "sqlserver:connect:other", at).await,
+        });
+    }
 
     let bucket = job.bucket(&rows, at);
     let existing = match run(&io.db, &job.existing_statement()).await {

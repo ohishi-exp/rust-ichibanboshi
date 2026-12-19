@@ -8,11 +8,12 @@
 //! **ここの期待値は書き換えない。** 落ちたら SQL か fingerprint が変わっている (= 移送したデータと食い違う)。
 //! 例外: SQL の sha256 は、最外殻の ORDER BY を出力列で全順序にした変更 (Refs #322 #88-3、同点の並びが
 //! 実行ごとに入れ替わって fingerprint が揺れていた) で 1 度だけ取り直した。行の中身は変わらない。
+//! 備考2「A→B」を B の営業所へ回す Case 6 (CakePHP の `make_yosha_sql_uriage_to`) は後から足したもので、sha256 はそれを除いて比べる。
 
 use sha2::{Digest, Sha256};
 use uriage_logic::compute::UriageRow;
 use uriage_logic::raw::{gzip, r2_key, raw_file_name, serialize_ndjson_and_fingerprint};
-use uriage_logic::sqlserver::uriage_rows_sql;
+use uriage_logic::sqlserver::{keep_transferred, uriage_rows_sql, YOKOYOKO_TRANSFER};
 
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|x| x.to_string()).collect()
@@ -20,6 +21,10 @@ fn s(v: &[&str]) -> Vec<String> {
 
 fn sql_sha(bumon: &[&str], persons: &[i32]) -> String {
     let q = uriage_rows_sql(&s(bumon), persons).expect("SQL が組める");
+    // 後から足した Case 6 を除いた残り (1〜5) が、移す前と同じ文字列であること
+    let from = q.find("UNION ALL SELECT 2 AS [横横]").expect("Case 6");
+    let to = from + q[from..].find(") AS t ").expect("最外殻の閉じ括弧");
+    let q = format!("{}{}", &q[..from], &q[to..]);
     format!("{:x}", Sha256::digest(q.as_bytes()))
 }
 
@@ -81,8 +86,9 @@ fn sql_is_none_when_no_bumon_survives_the_whitelist() {
 #[test]
 fn sql_shape() {
     let q = uriage_rows_sql(&s(&["010", "011"]), &[]).unwrap();
-    // 5 ケースの UNION ALL・空の担当者は NULL で埋める・引数は @P1/@P2・並びは表示順
-    assert_eq!(q.matches("UNION ALL").count(), 4);
+    // 6 ケースの UNION ALL・空の担当者は NULL で埋める・引数は @P1/@P2・並びは表示順
+    assert_eq!(q.matches("UNION ALL").count(), 5);
+    assert!(q.contains("[備考2] LIKE '%→%' AND CASE WHEN "));
     assert!(q.contains("IN (NULL)"));
     assert!(q.contains("[受注部門] IN ('010','011')"));
     assert!(q.contains("[運行年月日] >= @P1 AND [運行年月日] <= @P2"));
@@ -124,6 +130,34 @@ fn sql_order_by_is_a_total_order_over_the_output_columns() {
         order_by.split_whitespace().collect::<Vec<_>>().join(" "),
         want
     );
+}
+
+#[test]
+fn transferred_rows_are_kept_only_for_the_office_of_the_receiver() {
+    let persons = std::collections::HashMap::from([(1364, "山﨑智".to_string())]);
+    let row = |yokoyoko, seikyu_k, biko2: &str| UriageRow {
+        yokoyoko,
+        seikyu_k,
+        biko2: biko2.to_string(),
+        ..UriageRow::default()
+    };
+    let t = YOKOYOKO_TRANSFER;
+    let rows = vec![
+        row(t, 0, "売上 石川→山﨑智"),
+        // B がこの営業所の担当でない・請求K = 1・B が無い
+        row(t, 0, "売上 山﨑智→石川"),
+        row(t, 1, "売上 石川→山﨑智"),
+        row(t, 0, "石川→"),
+        // 1〜5 の行は備考2 に関係なく残す
+        row(0, 0, "売上 山﨑智→石川"),
+        row(1, 1, ""),
+    ];
+    let kept: Vec<(i32, String)> = keep_transferred(rows, &persons)
+        .into_iter()
+        .map(|r| (r.yokoyoko, r.biko2))
+        .collect();
+    let want = [(1, "売上 石川→山﨑智"), (0, "売上 山﨑智→石川"), (1, "")];
+    assert_eq!(kept, want.map(|(y, b)| (y, b.to_string())));
 }
 
 /// 架空の 2 行 (エスケープの要る文字・全角空白・負数を含む)。

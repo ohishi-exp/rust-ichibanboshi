@@ -4,13 +4,14 @@
 //! 行の読み方 (`decode_cp932`・`get_i64`・`get_i32`) は workers/ichiban/worker/src/rows/mod.rs と
 //! オンプレ版 (root の `src/repo.rs`) の写し — 型が合わなければ 0 / 空文字。SQL と列の並びは uriage-logic の `sqlserver`。
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use tiberius::numeric::Numeric;
 use tiberius::Row;
 use uriage_logic::compute::UriageRow;
 use uriage_logic::routes::{sql_kind, Reply};
-use uriage_logic::sqlserver::{uriage_row, Cells};
+use uriage_logic::sqlserver::{keep_transferred, uriage_row, Cells};
 use vpc_tds::{kind_of, timeout, Conn, DbError, ErrKind, Stage, Target};
 use worker::Env;
 
@@ -56,12 +57,14 @@ fn query_failed(kind: ErrKind) -> DbError {
     }
 }
 
-/// `uriage_rows_sql` の SQL を `@P1` = from・`@P2` = to で流し、[`UriageRow`] にする (オンプレ版の `uriage_rows` と同じ)。
+/// `uriage_rows_sql` の SQL を `@P1` = from・`@P2` = to で流し、[`UriageRow`] にする。
+/// 他営業所から回る候補の行は `persons` (その営業所の担当者) で絞る。
 pub(crate) async fn uriage_rows(
     conn: &mut Conn,
     sql: &str,
     from: &str,
     to: &str,
+    persons: &HashMap<i32, String>,
 ) -> Result<Vec<UriageRow>, DbError> {
     let rows = timeout(QUERY_TIMEOUT, async {
         let stream = conn
@@ -73,7 +76,8 @@ pub(crate) async fn uriage_rows(
     .await
     .ok_or(query_failed(ErrKind::Timeout))?
     .map_err(query_failed)?;
-    Ok(rows.iter().map(|r| uriage_row(&TdsRow(r))).collect())
+    let rows = rows.iter().map(|r| uriage_row(&TdsRow(r))).collect();
+    Ok(keep_transferred(rows, persons))
 }
 
 /// `/probe`: ログインして `SELECT 1` が 1 を返すか。

@@ -75,7 +75,7 @@ pub(crate) async fn print_json(
     get(vpc, &print_json_path(id, date, cal)).await
 }
 
-/// `/uriage-jyuchu-display/masters-json?date=YYYY-MM-DD` (月末日)
+/// `/uriage-jyuchu-display/masters-json?date=YYYY-MM-DD`
 pub(crate) async fn masters(vpc: &Fetcher, date: &str) -> Result<MastersResponse, CakephpError> {
     get(vpc, &masters_path(date)).await
 }
