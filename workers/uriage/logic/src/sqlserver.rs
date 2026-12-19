@@ -4,12 +4,14 @@
 //! **SQL の文字列・英数字の whitelist・NULL の埋め方・列の並びは 1 文字も変えない** (`tests/golden.rs` が
 //! 代表的な入力で生成した文字列の sha256 を固定している)。接続と行の取り出し (tiberius / VPC の TDS) は呼び手が持つ。
 
-use crate::compute::UriageRow;
+use std::collections::HashMap;
+
+use crate::compute::{transfer_to, UriageRow};
 
 /// `[運転日報明細]` から `compute_person_sum` の入力行を取る SQL を組み立てる。
 ///
-/// PHP `UriageJyuchuDisplayController::make_arrays()` の **5 ケース UNION** を 1:1 で再現する
-/// (傭車 / 営業所傭車 / 傭車傭車 / sql_from_other_with_bumon / sql_from_other)。`bumon_codes` は
+/// PHP `UriageJyuchuDisplayController::make_arrays()` の **6 ケース UNION** を再現する
+/// (傭車 / 営業所傭車 / 傭車傭車 / sql_from_other_with_bumon / sql_from_other / sql_uriage_to)。`bumon_codes` は
 /// 受注/稼動部門の IN 条件、`persons_id_list` は `UriageJyuchuDisplayPersons_id` 相当。
 /// 引数は `@P1` = 運行年月日の下限、`@P2` = 上限 (どちらも `YYYY-MM-DD`、含む)。
 ///
@@ -175,6 +177,27 @@ pub fn uriage_rows_sql(bumon_codes: &[String], persons_id_list: &[i32]) -> Optio
                AND {common_where}"
     );
 
+    // Case 6: sql_uriage_to (PHP make_yosha_sql_uriage_to。nginx 24201bad、2026-08-20)
+    //   備考2 に「→」を含む行を部門で絞らず取る。1〜5 で取れる行は除く (PHP は主キーで重複除去)。
+    //   B がこの営業所の担当かは SQL では見ず、横横 = 2 の印を付けて `keep_transferred` が判定する。
+    //   除く条件は CASE で受ける (列が NULL のとき NOT (…) だと行ごと落ちる)
+    let case_uriage_to = format!(
+        "SELECT {YOKOYOKO_TRANSFER} AS [横横], * FROM [運転日報明細] \
+             WHERE [備考2] LIKE '%→%' \
+               AND CASE WHEN \
+                 ([受注部門] IN ({bumon_in}) AND [稼動部門] IN ({bumon_in}) AND [配車K] = '1' \
+                   AND ISNULL(TRY_CAST([入力担当C] AS INT), 0) IN ({persons_in})) \
+                 OR ([受注部門] IN ({bumon_in}) AND [稼動部門] NOT IN ({bumon_in}) AND [配車K] IN ('0', '1') \
+                   AND ISNULL(TRY_CAST([入力担当C] AS INT), 0) IN ({persons_in})) \
+                 OR ([受注部門] IN ({bumon_in}) AND [稼動部門] NOT IN ({bumon_in}) \
+                   AND ISNULL([傭車先C], '000000') = '000000' \
+                   AND ISNULL(TRY_CAST([入力担当C] AS INT), 0) NOT IN ({persons_in})) \
+                 OR ([受注部門] NOT IN ({bumon_in}) AND [稼動部門] IN ({bumon_in}) \
+                   AND ISNULL([傭車先C], '000000') != '000000') \
+                 THEN 1 ELSE 0 END = 0 \
+               AND {common_where}"
+    );
+
     let query = format!(
         "SELECT {select_cols} FROM ( \
                  {case_yosha} \
@@ -182,10 +205,29 @@ pub fn uriage_rows_sql(bumon_codes: &[String], persons_id_list: &[i32]) -> Optio
                  UNION ALL {case_yosha_yosha} \
                  UNION ALL {case_with_bumon} \
                  UNION ALL {case_from_other} \
+                 UNION ALL {case_uriage_to} \
              ) AS t \
              {order_by}"
     );
     Some(query)
+}
+
+/// Case 6 (備考2「A→B」で他営業所から回る候補) の行に SQL が付ける [横横] の印。
+pub const YOKOYOKO_TRANSFER: i32 = 2;
+
+/// Case 6 の候補のうち、B がこの営業所の担当の行だけを残して 横横 = 1 にする (PHP `make_arrays` の末尾と同じ。
+/// 請求K = 1 は矢印を解釈しない)。1〜5 の行はそのまま。**`uriage_rows_sql` の結果には必ず通す。**
+pub fn keep_transferred(rows: Vec<UriageRow>, persons: &HashMap<i32, String>) -> Vec<UriageRow> {
+    rows.into_iter()
+        .filter_map(|mut r| {
+            if r.yokoyoko == YOKOYOKO_TRANSFER {
+                let to = transfer_to(&r.biko2).filter(|_| r.seikyu_k != 1)?;
+                persons.values().find(|name| **name == to)?;
+                r.yokoyoko = 1;
+            }
+            Some(r)
+        })
+        .collect()
 }
 
 // 結果の列番号 (`uriage_rows_sql` の SELECT の並び。最後の 管理C・LC は ORDER BY 用で読まない)

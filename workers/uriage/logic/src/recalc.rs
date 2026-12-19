@@ -1,8 +1,9 @@
 //! `POST /api/uriage/recalc` の純粋部分 (Refs ohishi-exp/rust-ichibanboshi#322)。
 //!
 //! 段取りはオンプレ版 (root の `src/routes/uriage.rs` の `recalc`・`recalc_one`) と同じ: editable months →
-//! 月ごとに masters (月末日) → job (month × 営業所) ごとに SQL Server 1 本 → 集計 → 置き場に書く。違いは:
+//! 月ごとに masters → job (month × 営業所) ごとに SQL Server → 集計 → 置き場に書く。違いは:
 //!
+//! - masters は月末日の 1 回ではなく日単位で見る ([`Timeline`])。月の途中で担当者が変わった営業所は、期間ごとに SQL を 1 本流す
 //! - 置き場は D1。bucket (month × 営業所) ごとに 1 batch (原子的): 日次と取引先別の cal=1/0 の DELETE 4 文 +
 //!   `INSERT … SELECT … FROM json_each(?1)` 4 文 + recalc_jobs の upsert 1 文 ([`Bucket::statements`])
 //! - raw は disk ではなく R2 (key は [`r2_key`]。D1 の `raw_path` にも key を入れる)。fingerprint 不変かつ同期済みなら put を省く
@@ -10,22 +11,21 @@
 //! - SQL を流す job が [`MAX_JOBS`] を超えたら SQL Server にも D1 にも触らず 422 ([`check_jobs`])
 //! - job の失敗の error は `stage:kind` だけ (オンプレ版の生の文言は出さない)。bumon 空・month 不正・営業所なしはオンプレ版と同じ文言
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
 use crate::api::{RecalcJobResult, RecalcQuery, RecalcResponse};
 use crate::cakephp::OfficeMasters;
-use crate::cakephp::{office_lookup, CakephpError, EditableMonthsResponse, MastersResponse};
+use crate::cakephp::{CakephpError, EditableMonthsResponse, MastersResponse};
 use crate::compute::{
     compute_person_partner_sum_by_day, compute_person_sum_by_day, PartnerAccum, PersonAccum,
     PersonPartnerKey, UriageRow,
 };
 use crate::d1::{Bind, Stmt};
-use crate::period::month_to_range;
+use crate::period::{days_in_month, month_to_range};
 use crate::raw::{r2_key, serialize_ndjson_and_fingerprint};
 use crate::routes::Reply;
-use crate::sqlserver::uriage_rows_sql;
 
 /// raw を置く R2 の binding (wrangler.toml のトップレベルの `[[r2_buckets]]`、bucket `ichibanboshi-uriage-apac`)。
 pub const R2_BINDING: &str = "URIAGE_R2";
@@ -67,15 +67,83 @@ pub fn outside_editable(q: &RecalcQuery, editable: &EditableMonthsResponse) -> b
     q.month.as_ref().is_some_and(|m| !months.contains(m))
 }
 
+/// masters が同じ日の続き。`from`・`to` は運行年月日 (`YYYY-MM-DD`、含む)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Period<M> {
+    pub from: String,
+    pub to: String,
+    pub masters: M,
+}
+
+/// 1 か月の masters の移り変わり。月の途中の異動・退社 (`retire_date`) を日単位で反映するために、変わり目を二分探索で探す。
+///
+/// 全日は取らない: CakePHP が日付で見るのは `retire_date` (終わりの日) だけで、担当者は日が進むと減る一方。
+/// だから両端が同じなら間も同じ。始まりの日を持たせるときは全日を取る形に変えること。
+#[derive(Debug)]
+pub struct Timeline {
+    days: Vec<String>,
+    known: BTreeMap<usize, Offices>,
+}
+
+type Offices = HashMap<String, OfficeMasters>;
+
+impl Timeline {
+    /// `month` は [`month_range`] を通ったもの。
+    pub fn new(month: &str) -> Self {
+        let n = days_in_month(month).unwrap_or(0);
+        Self {
+            days: (1..=n).map(|d| format!("{month}-{d:02}")).collect(),
+            known: BTreeMap::new(),
+        }
+    }
+
+    /// 次に masters を取る日 (`(番号, YYYY-MM-DD)`)。月末 → 月初 → 変わり目の二分探索。決まったら `None`。
+    pub fn next(&self) -> Option<(usize, &str)> {
+        let last = self.days.len().checked_sub(1)?;
+        let i = [last, 0]
+            .into_iter()
+            .find(|i| !self.known.contains_key(i))
+            .or_else(|| {
+                let pairs = self.known.iter().zip(self.known.iter().skip(1));
+                let mut gaps = pairs.filter(|((a, x), (b, y))| *b - *a > 1 && x != y);
+                gaps.next().map(|((a, _), (b, _))| (a + b) / 2)
+            })?;
+        Some((i, &self.days[i]))
+    }
+
+    pub fn set(&mut self, i: usize, masters: MastersResponse) {
+        self.known.insert(i, masters.offices);
+    }
+
+    /// 営業所ごとの期間 (id 昇順)。その営業所の masters が変わらなければ 1 つ。
+    pub fn offices(&self) -> BTreeMap<i64, Vec<Period<OfficeMasters>>> {
+        let mut out: BTreeMap<i64, Vec<Period<OfficeMasters>>> = BTreeMap::new();
+        for (i, offices) in &self.known {
+            for (k, om) in offices {
+                let Ok(id) = k.parse::<i64>() else { continue };
+                let day = &self.days[*i];
+                let periods = out.entry(id).or_default();
+                match periods.last_mut() {
+                    Some(p) if p.masters == *om => p.to = day.clone(),
+                    _ => periods.push(Period {
+                        from: day.clone(),
+                        to: day.clone(),
+                        masters: om.clone(),
+                    }),
+                }
+            }
+        }
+        out
+    }
+}
+
 /// SQL を流す 1 job (month × 営業所)。
 #[derive(Debug, Clone)]
 pub struct Job {
     pub month: String,
     pub eigyosho_id: i64,
-    /// 運行年月日の下限・上限 (`YYYY-MM-DD`、含む)
-    pub from: String,
-    pub to: String,
-    pub masters: OfficeMasters,
+    /// 月の途中で担当者が変わらなければ 1 つ。SQL は期間ごとに 1 本
+    pub periods: Vec<Period<OfficeMasters>>,
 }
 
 /// 応答の jobs の 1 つになるもの。`Done` は SQL を流さずに決まった結果 (failed / skipped)。
@@ -95,7 +163,7 @@ fn result(month: &str, eigyosho_id: i64, status: &str, error: String) -> RecalcJ
     }
 }
 
-/// 月の範囲 (`(月初, 月末, masters の date)`)。形式が不正なら failed の結果 (オンプレ版と同じ文言)。
+/// 月の範囲 (`(月初, 月末, 月末)`)。形式が不正なら failed の結果 (オンプレ版と同じ文言)。
 pub fn month_range(month: &str) -> Result<(String, String, String), Box<RecalcJobResult>> {
     let msg = || format!("month の形式が不正: {month}");
     month_to_range(month).ok_or_else(|| Box::new(result(month, 0, "failed", msg())))
@@ -105,41 +173,31 @@ pub fn month_range(month: &str) -> Result<(String, String, String), Box<RecalcJo
 /// 全営業所は id 昇順 (オンプレ版と同じ)。
 pub fn plan_month(
     month: &str,
-    from: &str,
-    to: &str,
-    masters: Result<MastersResponse, CakephpError>,
+    timeline: Result<Timeline, CakephpError>,
     eigyosho_id: Option<i64>,
 ) -> Vec<Step> {
-    let masters = match masters {
-        Ok(m) => m,
+    let mut offices = match timeline {
+        Ok(t) => t.offices(),
         Err(e) => {
             let error = format!("cakephp:{}", e.label());
             return vec![Step::Done(result(month, 0, "failed", error))];
         }
     };
-    let job = |id: i64, om: &OfficeMasters| {
+    let job = |eigyosho_id: i64, periods| {
         Step::Run(Job {
             month: month.to_string(),
-            eigyosho_id: id,
-            from: from.to_string(),
-            to: to.to_string(),
-            masters: om.clone(),
+            eigyosho_id,
+            periods,
         })
     };
     if let Some(eid) = eigyosho_id {
         let msg = format!("eigyosho_id={eid} が masters に存在しない");
-        return vec![match office_lookup(&masters, eid) {
-            Some(om) => job(eid, om),
+        return vec![match offices.remove(&eid) {
+            Some(periods) => job(eid, periods),
             None => Step::Done(result(month, eid, "skipped", msg)),
         }];
     }
-    let mut ids: Vec<(i64, &OfficeMasters)> = masters
-        .offices
-        .iter()
-        .filter_map(|(k, v)| k.parse::<i64>().ok().map(|i| (i, v)))
-        .collect();
-    ids.sort_by_key(|(id, _)| *id);
-    ids.into_iter().map(|(id, om)| job(id, om)).collect()
+    offices.into_iter().map(|(id, p)| job(id, p)).collect()
 }
 
 /// SQL を流す job が [`MAX_JOBS`] を超えたら 422 (`jobs:too_many`)。
@@ -169,17 +227,11 @@ impl Job {
 
     /// bumon が空なら SQL を流さず failed (オンプレ版と同じ防御)。
     pub fn bumon_empty(&self) -> bool {
-        self.masters.bumon.is_empty()
+        self.periods.iter().any(|p| p.masters.bumon.is_empty())
     }
 
-    /// SQL Server に流す SQL (`@P1` = from、`@P2` = to)。部門が英数字に絞って空なら `None` (= 0 行。接続の後に見る)。
-    pub fn sql(&self) -> Option<String> {
-        let persons: Vec<i32> = self.masters.persons_as_int_map().into_keys().collect();
-        uriage_rows_sql(&self.masters.bumon, &persons)
-    }
-
-    /// 取れた行から bucket (raw・fingerprint・D1 の文) を組む。
-    pub fn bucket(&self, rows: &[UriageRow], calculated_at: &str) -> Bucket {
+    /// 取れた行 (`periods` と同じ並び・同じ数) から bucket (raw・fingerprint・D1 の文) を組む。
+    pub fn bucket(&self, rows: &[Vec<UriageRow>], calculated_at: &str) -> Bucket {
         Bucket::new(self, rows, calculated_at)
     }
 
@@ -301,17 +353,23 @@ fn json<T: Serialize>(rows: &[T]) -> String {
 }
 
 impl Bucket {
-    fn new(job: &Job, rows: &[UriageRow], calculated_at: &str) -> Self {
-        let persons = job.masters.persons_as_int_map();
-        let other = &job.masters.other;
+    fn new(job: &Job, by_period: &[Vec<UriageRow>], calculated_at: &str) -> Self {
+        let rows = by_period.concat();
         // raw fingerprint (cal は raw rows には影響しないので 1 回でよい)
-        let (ndjson, fingerprint) = serialize_ndjson_and_fingerprint(rows);
+        let (ndjson, fingerprint) = serialize_ndjson_and_fingerprint(&rows);
         let key = r2_key(&job.month, job.eigyosho_id);
 
-        let daily_cal = compute_person_sum_by_day(rows, &persons, other, true);
-        let daily_nocal = compute_person_sum_by_day(rows, &persons, other, false);
-        let partner_cal = compute_person_partner_sum_by_day(rows, &persons, other, true);
-        let partner_nocal = compute_person_partner_sum_by_day(rows, &persons, other, false);
+        // 期間ごとの担当者で集計する。日は期間の間で重ならないので、そのまま合わせる
+        let (mut daily_cal, mut daily_nocal) = (HashMap::new(), HashMap::new());
+        let (mut partner_cal, mut partner_nocal) = (HashMap::new(), HashMap::new());
+        for (p, rows) in job.periods.iter().zip(by_period) {
+            let (persons, other) = (p.masters.persons_as_int_map(), &p.masters.other);
+            daily_cal.extend(compute_person_sum_by_day(rows, &persons, other, true));
+            daily_nocal.extend(compute_person_sum_by_day(rows, &persons, other, false));
+            let partner = |cal| compute_person_partner_sum_by_day(rows, &persons, other, cal);
+            partner_cal.extend(partner(true));
+            partner_nocal.extend(partner(false));
+        }
         let (d1, d0) = (daily_rows(&daily_cal), daily_rows(&daily_nocal));
         let (p1, p0) = (partner_rows(&partner_cal), partner_rows(&partner_nocal));
 

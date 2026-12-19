@@ -28,7 +28,7 @@ pub struct MastersResponse {
     pub offices: HashMap<String, OfficeMasters>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OfficeMasters {
     pub display_name: String,
     /// 入力担当C (string keys、CakePHP 側 JSON 仕様) → 担当者名
