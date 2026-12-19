@@ -17,8 +17,12 @@ SELECT CONCAT(CONVERT(varchar(8), t.[管理年月日], 112), '-', t.[管理C]), 
  ISNULL(t.[受注部門], ''), \
  ISNULL(t.[稼動部門], ''), \
  ISNULL(TRY_CAST(t.[請求K] AS INT), 0), \
- ISNULL(t.[金額], 0), ISNULL(t.[値引], 0), ISNULL(t.[割増], 0), ISNULL(t.[実費], 0) \
+ ISNULL(t.[金額], 0), ISNULL(t.[値引], 0), ISNULL(t.[割増], 0), ISNULL(t.[実費], 0), \
+ ISNULL((SELECT TOP 1 y.[車種N] FROM [車種ﾏｽﾀ] y WHERE y.[車種C] = c.[車種C]), ''), \
+ CONCAT(c.[大分類1], '-', c.[中分類1], '-', c.[小分類1]), \
+ CONCAT(c.[大分類2], '-', c.[中分類2], '-', c.[小分類2]) \
  FROM [運転日報明細] t \
+ LEFT JOIN [車輌ﾏｽﾀ] c ON c.[車輌C] = t.[車輌C] AND c.[車輌H] = t.[車輌H] \
  WHERE t.[運行年月日] >= @P1 AND t.[運行年月日] <= @P2 \
  AND t.[配車K] <> '1' AND t.[得意先C] <> '000002' \
  AND (t.[請求K] = '0' \
@@ -61,6 +65,10 @@ pub struct JishaRow {
     /// 運賃 (金額 - 値引 + 割増。実費は入れない)・実費
     pub a: i64,
     pub j: i64,
+    /// 車輌ﾏｽﾀ の車種の名前と、車輌分類 1・2 (大-中-小)
+    pub s: String,
+    pub b1: String,
+    pub b2: String,
 }
 
 /// 結果の 1 行 ([`JISHA_SQL`] の SELECT の並び) → [`JishaRow`]。
@@ -74,6 +82,9 @@ pub fn jisha_row(r: &impl Cells) -> JishaRow {
         k: r.int(5),
         a: r.money(6) - r.money(7) + r.money(8),
         j: r.money(9),
+        s: r.text(10),
+        b1: r.text(11),
+        b2: r.text(12),
     }
 }
 
