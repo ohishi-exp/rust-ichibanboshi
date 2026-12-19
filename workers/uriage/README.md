@@ -69,6 +69,8 @@ job (month × 営業所、直列) ごとに SQL Server → 集計 → D1 の 1 b
 - TDS の接続は 1 リクエスト 1 本を job 間で使い回し、失敗した後の job は張り直す
 - R2: key は `uriage/{month}/eigyosho-{id}.ndjson.gz` (D1 の `raw_path` にも入れる)。customMetadata に fingerprint と computed_at。
   **fingerprint 不変かつ `r2_synced` なら put を省く**。put の失敗は failed にしない (computed のまま。次の recalc で置き直す)
+- **明細** (`detail.rs`): key は `yosha/{month}/eigyosho-{id}.ndjson.gz`。集計 (cal = true) に積んだ行を、担当者・品名・行の番号つきで 1 行ずつ。
+  nuxt-ichibanboshi の「傭車 台数・売上」の表が読む。raw と違い recalc のたびに必ず置き、置けなければ job は failed
 - **fingerprint はオンプレ版とバイト単位で同じ** (`raw.rs`、`logic/tests/golden.rs` が固定)。移送したデータと一致しないと全 bucket が「変化あり」になる
 
 ### オンプレ版との違い

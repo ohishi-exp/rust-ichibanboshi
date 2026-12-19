@@ -25,6 +25,11 @@ fn sql_sha(bumon: &[&str], persons: &[i32]) -> String {
     let from = q.find("UNION ALL SELECT 2 AS [横横]").expect("Case 6");
     let to = from + q[from..].find(") AS t ").expect("最外殻の閉じ括弧");
     let q = format!("{}{}", &q[..from], &q[to..]);
+    // 明細用に後ろへ足した 2 列も除く
+    let added = ", ISNULL(t.[品名N], '') AS [品名N], \
+                 CONCAT(CONVERT(varchar(8), t.[管理年月日], 112), '-', t.[管理C]) AS [行番号]";
+    assert_eq!(q.matches(added).count(), 1);
+    let q = q.replace(added, "");
     format!("{:x}", Sha256::digest(q.as_bytes()))
 }
 
@@ -185,6 +190,7 @@ fn fixed_rows() -> Vec<UriageRow> {
             tokuisaki_n: "架空商事".to_string(),
             yoshasaki_key: "000000-0".to_string(),
             yoshasaki_n: String::new(),
+            ..UriageRow::default()
         },
         UriageRow {
             yokoyoko: 1,
@@ -208,6 +214,7 @@ fn fixed_rows() -> Vec<UriageRow> {
             tokuisaki_n: String::new(),
             yoshasaki_key: "123456-1".to_string(),
             yoshasaki_n: "架空運輸".to_string(),
+            ..UriageRow::default()
         },
     ]
 }

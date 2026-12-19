@@ -35,6 +35,7 @@ fn base_row() -> UriageRow {
         tokuisaki_n: "テスト得意先".to_string(),
         yoshasaki_key: "021970-0".to_string(),
         yoshasaki_n: "テスト傭車先".to_string(),
+        ..UriageRow::default()
     }
 }
 

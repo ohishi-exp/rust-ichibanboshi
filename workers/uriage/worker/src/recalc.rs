@@ -174,6 +174,17 @@ async fn run_job(
         return fail(io, job, "d1:batch", at).await;
     }
 
+    // 明細は raw と違って毎回置く (担当者の所属が変わると、raw が同じでも中身が変わる)
+    let detail = put_gz(&io.r2, &bucket.detail_key, &bucket.detail, &bucket, at).await;
+    if let Err(stage) = detail {
+        console_error!(
+            "uriage recalc {} {}: detail:{stage} failed",
+            job.month,
+            job.eigyosho_id
+        );
+        return fail(io, job, &format!("r2:detail-{stage}"), at).await;
+    }
+
     let mut result = job.computed();
     result.row_count = bucket.row_count;
     result.daily_count_cal = bucket.daily_count_cal;
@@ -185,7 +196,7 @@ async fn run_job(
         return result;
     }
     let (month, eid) = (&job.month, job.eigyosho_id);
-    match put_raw(&io.r2, &bucket, at).await {
+    match put_gz(&io.r2, &bucket.key, &bucket.ndjson, &bucket, at).await {
         Ok(()) => {
             result.raw_path = Some(bucket.key.clone());
             let synced = job.synced_statement(&timestamp(Date::now().as_millis()));
@@ -208,14 +219,20 @@ async fn fail(io: &Io, job: &Job, error: &str, at: &str) -> RecalcJobResult {
     job.failed(error)
 }
 
-/// raw を gzip して R2 に置く (customMetadata に fingerprint と computed_at)。失敗は段の名前だけ。
-async fn put_raw(r2: &R2, bucket: &Bucket, at: &str) -> Result<(), &'static str> {
-    let body = gzip(&bucket.ndjson).map_err(|_| "gzip")?;
+/// gzip して R2 に置く (customMetadata に raw の fingerprint と computed_at)。失敗は段の名前だけ。
+async fn put_gz(
+    r2: &R2,
+    key: &str,
+    body: &[u8],
+    bucket: &Bucket,
+    at: &str,
+) -> Result<(), &'static str> {
+    let body = gzip(body).map_err(|_| "gzip")?;
     let meta = HttpMetadata {
         content_type: Some(RAW_CONTENT_TYPE.to_string()),
         ..Default::default()
     };
-    r2.put(bucket.key.clone(), body)
+    r2.put(key, body)
         .http_metadata(meta)
         .custom_metadata(bucket.metadata(at))
         .execute()

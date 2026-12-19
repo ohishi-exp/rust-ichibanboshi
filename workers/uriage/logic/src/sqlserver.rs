@@ -111,7 +111,9 @@ pub fn uriage_rows_sql(bumon_codes: &[String], persons_id_list: &[i32]) -> Optio
                  CONCAT(ISNULL(t.[傭車先C], ''), '-', ISNULL(t.[傭車先H], '')) AS [傭車先複合キー], \
                  ISNULL((SELECT TOP 1 y.[傭車先N] FROM [傭車先ﾏｽﾀ] y \
                    WHERE y.[傭車先C] = t.[傭車先C] AND y.[傭車先H] = t.[傭車先H]), '') AS [傭車先N], \
-                 t.[管理C] AS [管理C], t.[LC] AS [LC]";
+                 t.[管理C] AS [管理C], t.[LC] AS [LC], \
+                 ISNULL(t.[品名N], '') AS [品名N], \
+                 CONCAT(CONVERT(varchar(8), t.[管理年月日], 112), '-', t.[管理C]) AS [行番号]";
 
     // 最外殻の ORDER BY。表示順の 3 列の後ろに SELECT の別名を select_cols の並びで全部足す
     let order_by = "\
@@ -230,7 +232,7 @@ pub fn keep_transferred(rows: Vec<UriageRow>, persons: &HashMap<i32, String>) ->
         .collect()
 }
 
-// 結果の列番号 (`uriage_rows_sql` の SELECT の並び。最後の 管理C・LC は ORDER BY 用で読まない)
+// 結果の列番号 (`uriage_rows_sql` の SELECT の並び。21・22 の 管理C・LC は ORDER BY 用で読まない)
 pub const COL_YOKOYOKO: usize = 0;
 pub const COL_SEIKYU_K: usize = 1;
 pub const COL_BIKO2: usize = 2;
@@ -252,6 +254,8 @@ pub const COL_TOKUISAKI_KEY: usize = 17;
 pub const COL_TOKUISAKI_N: usize = 18;
 pub const COL_YOSHASAKI_KEY: usize = 19;
 pub const COL_YOSHASAKI_N: usize = 20;
+pub const COL_ITEM_N: usize = 23;
+pub const COL_ROW_ID: usize = 24;
 
 /// 結果の 1 行から値を取り出す口。読み方 (cp932 の文字列の trim・数値型の揺れ・NULL → 0 / 空文字) は
 /// 実装側 (オンプレ版は tiberius の Row、Worker は TDS の行) が持つ。
@@ -289,5 +293,7 @@ pub fn uriage_row(r: &impl Cells) -> UriageRow {
         tokuisaki_n: r.text(COL_TOKUISAKI_N),
         yoshasaki_key: r.text(COL_YOSHASAKI_KEY),
         yoshasaki_n: r.text(COL_YOSHASAKI_N),
+        item_n: r.text(COL_ITEM_N),
+        row_id: r.text(COL_ROW_ID),
     }
 }
