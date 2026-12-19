@@ -93,7 +93,7 @@ Worker (`worker-build` → `wrangler dev --local` + local D1) を同じ要求で
 ## binding (`worker/wrangler.toml`)
 
 - `URIAGE_DB` — D1 `ichibanboshi-uriage` (apac。`migrations_dir = "migrations"`)。**トップレベルにだけ置く**。無ければ全部の口が 503
-- `URIAGE_R2` — R2 bucket `ichibanboshi-uriage` (raw ndjson.gz)
+- `URIAGE_R2` — R2 bucket `ichibanboshi-uriage-apac` (apac。raw ndjson.gz。2026-12 に ENAM の `ichibanboshi-uriage` から移した)
 - `URIAGE_SQL_VPC` — SQL Server への口 (TCP)。一番星 Worker の `ICHIBAN_VPC` と同じ VPC Service。資格情報は `ICHIBAN_SQL` (同じ secret、SELECT のみ)
 - `URIAGE_CAKEPHP_VPC` — 社内 CakePHP への口 (HTTP)。勤怠 Worker の `KINTAI_CAKEPHP_VPC` と同じ VPC Service。origin は `http://localhost:120`、3xx は追わない
 - `URIAGE_WRITE_TOKEN` — 書き込みの口の共有 secret (Secrets Store、`ICHIBAN_SQL` と同じ store)

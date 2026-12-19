@@ -45,7 +45,7 @@ migrations_dir = "migrations"
 # raw ndjson.gz (key uriage/{month}/eigyosho-{id}.ndjson.gz) の置き場。recalc が bucket ごとに置く
 [[r2_buckets]]
 binding = "URIAGE_R2"
-bucket_name = "ichibanboshi-uriage"
+bucket_name = "ichibanboshi-uriage-apac"
 
 # SQL Server への口 (TCP)。一番星 Worker の ICHIBAN_VPC と同じ VPC Service `ichibanboshi-ichiban-sql` (宛先の Tunnel・host:port は
 # VPC Service 側に閉じる。コードの connect() の宛先は名目)。service_id は資格情報でも宛先でもない

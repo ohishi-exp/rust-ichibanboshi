@@ -27,7 +27,7 @@ use crate::raw::{r2_key, serialize_ndjson_and_fingerprint};
 use crate::routes::Reply;
 use crate::sqlserver::uriage_rows_sql;
 
-/// raw を置く R2 の binding (wrangler.toml のトップレベルの `[[r2_buckets]]`、bucket `ichibanboshi-uriage`)。
+/// raw を置く R2 の binding (wrangler.toml のトップレベルの `[[r2_buckets]]`、bucket `ichibanboshi-uriage-apac`)。
 pub const R2_BINDING: &str = "URIAGE_R2";
 
 /// R2 の物の Content-Type (オンプレ版の `GET /api/uriage/raw` と同じ)。

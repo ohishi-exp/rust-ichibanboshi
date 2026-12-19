@@ -9,7 +9,7 @@
 #   (e) services (他の Worker への binding) を持たない (トップレベルにも表の奥にも)
 #   (f) LOCAL_ で始まるキーが無い ([vars]・[env.*.vars] 等どこにも。ローカルで VPC / Secrets Store を迂回する口になる)
 #   (g) vpc_services (URIAGE_SQL_VPC・URIAGE_CAKEPHP_VPC)・secrets_store_secrets (ICHIBAN_SQL・URIAGE_WRITE_TOKEN)・
-#       r2_buckets (URIAGE_R2 = bucket ichibanboshi-uriage) がトップレベルにあり、トップレベル以外 (表の奥) のどこにも無い
+#       r2_buckets (URIAGE_R2 = bucket ichibanboshi-uriage-apac) がトップレベルにあり、トップレベル以外 (表の奥) のどこにも無い
 # どれか 1 つでも違えば exit 1。CI で毎回走らせる。陰性対照は scripts/check-exposure-test.sh。
 #
 #   bash workers/uriage/scripts/check-exposure.sh [wrangler.toml]   (既定 workers/uriage/worker/wrangler.toml)
@@ -118,8 +118,8 @@ for table, bindings in (
     for name in nested(cfg, table):
         err(f"{name} がある ({table} はトップレベルにだけ置く)")
 r2 = top_binding("r2_buckets", "URIAGE_R2")
-if r2 is not None and r2.get("bucket_name") != "ichibanboshi-uriage":
-    err("r2_buckets の URIAGE_R2 の bucket_name が ichibanboshi-uriage でない")
+if r2 is not None and r2.get("bucket_name") != "ichibanboshi-uriage-apac":
+    err("r2_buckets の URIAGE_R2 の bucket_name が ichibanboshi-uriage-apac でない")
 
 if errors:
     sys.exit(1)

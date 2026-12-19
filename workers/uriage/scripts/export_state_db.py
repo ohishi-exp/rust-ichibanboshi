@@ -29,7 +29,7 @@ import tempfile
 from urllib.parse import quote as urlquote
 
 D1_DATABASE = "ichibanboshi-uriage"
-R2_BUCKET = "ichibanboshi-uriage"
+R2_BUCKET = "ichibanboshi-uriage-apac"
 WRANGLER = "wrangler@4.144.0"
 CHUNK = 500
 
