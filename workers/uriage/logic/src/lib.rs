@@ -9,6 +9,7 @@ pub mod cakephp;
 pub mod compute;
 pub mod d1;
 pub mod detail;
+pub mod jisha;
 pub mod period;
 pub mod raw;
 pub mod recalc;

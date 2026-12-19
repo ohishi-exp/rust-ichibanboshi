@@ -6,6 +6,7 @@
 //! - `GET /api/uriage/{daily,person-monthly-totals,person-partner-totals,r2/pending,recalc-jobs,verify-history}` —
 //!   path・Query・応答の JSON はオンプレ版と同じ。SQL・検査・行の読み取り・応答の組み立ては uriage-logic の `d1`
 //! - `POST /api/uriage/recalc` — 書き込みの口 ([`recalc`])。token `X-Uriage-Write-Token` 必須
+//! - `POST /api/uriage/jisha` — 自社の車の運行を SQL Server から読んで R2 に置く ([`jisha`])。token 必須
 //! - `POST /api/uriage/verify` — PHP の `$sum` との突き合わせ ([`verify`])。D1 の verify_jobs に書くので token 必須
 //! - `GET /api/uriage/verify-debug` — 同じ集計を行ごとの判定付きで返す ([`verify`])。書かない・認可なし
 //! - `POST /api/uriage/admin/{delete,rebuild}` — D1 の掃除 ([`admin`])。token 必須。rebuild は DROP せず 4 表を DELETE
@@ -17,6 +18,7 @@
 
 mod admin;
 mod cakephp;
+mod jisha;
 mod recalc;
 mod sql;
 mod verify;
@@ -47,6 +49,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> worker::Result<Response
             (r.name(), read(&env, r, &query).await)
         }
         Route::Recalc => ("recalc", recalc::serve(&req, &env).await),
+        Route::Jisha => ("jisha", jisha::serve(&req, &env).await),
         Route::Verify => ("verify", verify::serve(&req, &env).await),
         Route::VerifyDebug => ("verify-debug", verify::serve_debug(&req, &env).await),
         Route::AdminDelete => ("admin/delete", admin::delete(&req, &env).await),
