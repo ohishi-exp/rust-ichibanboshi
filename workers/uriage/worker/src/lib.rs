@@ -7,6 +7,7 @@
 //!   path・Query・応答の JSON はオンプレ版と同じ。SQL・検査・行の読み取り・応答の組み立ては uriage-logic の `d1`
 //! - `POST /api/uriage/recalc` — 書き込みの口 ([`recalc`])。token `X-Uriage-Write-Token` 必須
 //! - `POST /api/uriage/jisha` — 自社の車の運行を SQL Server から読んで R2 に置く ([`jisha`])。token 必須
+//! - `GET /api/uriage/car-sections`・`POST …/sync`・`POST …/edit` — 車の運行課の履歴 ([`car_sections`])。POST は token 必須
 //! - `POST /api/uriage/verify` — PHP の `$sum` との突き合わせ ([`verify`])。D1 の verify_jobs に書くので token 必須
 //! - `GET /api/uriage/verify-debug` — 同じ集計を行ごとの判定付きで返す ([`verify`])。書かない・認可なし
 //! - `POST /api/uriage/admin/{delete,rebuild}` — D1 の掃除 ([`admin`])。token 必須。rebuild は DROP せず 4 表を DELETE
@@ -18,6 +19,7 @@
 
 mod admin;
 mod cakephp;
+mod car_sections;
 mod jisha;
 mod recalc;
 mod sql;
@@ -50,6 +52,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> worker::Result<Response
         }
         Route::Recalc => ("recalc", recalc::serve(&req, &env).await),
         Route::Jisha => ("jisha", jisha::serve(&req, &env).await),
+        Route::CarSections => ("car-sections", car_sections::list(&env).await),
+        Route::CarSectionsSync => ("car-sections/sync", car_sections::sync(&req, &env).await),
+        Route::CarSectionsEdit => ("car-sections/edit", car_sections::edit(&req, &env).await),
         Route::Verify => ("verify", verify::serve(&req, &env).await),
         Route::VerifyDebug => ("verify-debug", verify::serve_debug(&req, &env).await),
         Route::AdminDelete => ("admin/delete", admin::delete(&req, &env).await),
@@ -175,7 +180,7 @@ pub(crate) fn query_string(req: &Request) -> String {
         .to_string()
 }
 
-fn binding(env: &Env) -> Result<D1Database, Reply> {
+pub(crate) fn binding(env: &Env) -> Result<D1Database, Reply> {
     env.d1(D1_BINDING).map_err(|_| Reply::no_binding())
 }
 

@@ -255,7 +255,7 @@ pub(crate) async fn write(db: &D1Database, s: &Stmt) -> worker::Result<()> {
 }
 
 /// 文の列を 1 batch (原子的) で流す。
-async fn batch(db: &D1Database, stmts: &[Stmt]) -> worker::Result<()> {
+pub(crate) async fn batch(db: &D1Database, stmts: &[Stmt]) -> worker::Result<()> {
     let prepared = stmts
         .iter()
         .map(|s| prepared(db, s))
