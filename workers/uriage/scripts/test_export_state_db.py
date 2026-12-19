@@ -211,7 +211,7 @@ class ExportStateDbTest(unittest.TestCase):
         self.assertTrue(all(ln.startswith("npx wrangler@4.144.0 d1 execute ichibanboshi-uriage --remote --file ") for ln in d1))
         self.assertEqual(len(r2), 2)
         self.assertIn(
-            "npx wrangler@4.144.0 r2 object put ichibanboshi-uriage/uriage/2026-06/eigyosho-1.ndjson.gz "
+            "npx wrangler@4.144.0 r2 object put ichibanboshi-uriage-apac/uriage/2026-06/eigyosho-1.ndjson.gz "
             "--file raw/2026-06/eigyosho-1.ndjson.gz --remote", r2)
         self.assertEqual(os.stat(os.path.join(self.out, "apply.sh")).st_mode & 0o111, 0)
 
