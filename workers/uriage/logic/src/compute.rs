@@ -83,6 +83,10 @@ pub struct UriageRow {
     pub yoshasaki_key: String,
     /// 傭車先名 (`傭車先ﾏｽﾀ.傭車先N`)。
     pub yoshasaki_n: String,
+    /// 品名 (`品名N`)。集計にも raw にも使わない。明細 ([`crate::detail`]) 用
+    pub item_n: String,
+    /// 行の番号 (主キーの 管理年月日 + 管理C)。明細用
+    pub row_id: String,
 }
 
 /// `cal_total()` (PHP 803-819) 等価。営業所別月次集計で使う 1 行ぶんのサブ

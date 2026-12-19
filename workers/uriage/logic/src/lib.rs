@@ -8,6 +8,7 @@ pub mod api;
 pub mod cakephp;
 pub mod compute;
 pub mod d1;
+pub mod detail;
 pub mod period;
 pub mod raw;
 pub mod recalc;

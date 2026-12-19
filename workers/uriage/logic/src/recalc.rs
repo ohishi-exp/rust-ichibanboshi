@@ -23,6 +23,7 @@ use crate::compute::{
     PersonPartnerKey, UriageRow,
 };
 use crate::d1::{Bind, Stmt};
+use crate::detail::{detail_key, push_detail};
 use crate::period::{days_in_month, month_to_range};
 use crate::raw::{r2_key, serialize_ndjson_and_fingerprint};
 use crate::routes::Reply;
@@ -265,6 +266,9 @@ pub struct Bucket {
     pub fingerprint: String,
     /// R2 の key (= D1 の `raw_path`)
     pub key: String,
+    /// gzip 前の明細 ([`crate::detail`]) と R2 の key
+    pub detail: Vec<u8>,
+    pub detail_key: String,
     pub row_count: usize,
     pub daily_count_cal: usize,
     pub daily_count_nocal: usize,
@@ -363,6 +367,7 @@ impl Bucket {
 
         // 期間ごとの担当者で集計する。日は期間の間で重ならないので、そのまま合わせる
         let (mut daily_cal, mut daily_nocal) = (HashMap::new(), HashMap::new());
+        let mut detail = Vec::new();
         let (mut partner_cal, mut partner_nocal) = (HashMap::new(), HashMap::new());
         for (p, rows) in job.periods.iter().zip(by_period) {
             let (persons, other) = (p.masters.persons_as_int_map(), &p.masters.other);
@@ -371,6 +376,7 @@ impl Bucket {
             let partner = |cal| compute_person_partner_sum_by_day(rows, &persons, other, cal);
             partner_cal.extend(partner(true));
             partner_nocal.extend(partner(false));
+            push_detail(&mut detail, rows, &persons, other);
         }
         let (d1, d0) = (daily_rows(&daily_cal), daily_rows(&daily_nocal));
         let (p1, p0) = (partner_rows(&partner_cal), partner_rows(&partner_nocal));
@@ -416,6 +422,8 @@ impl Bucket {
             ndjson,
             fingerprint,
             key,
+            detail,
+            detail_key: detail_key(&job.month, job.eigyosho_id),
             statements,
         }
     }

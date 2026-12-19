@@ -55,3 +55,7 @@ path = "workers/uriage/logic/src/write_auth.rs"
 # admin/delete・admin/rebuild の文 (D1 の DELETE)・応答。logic/tests/verify_admin.rs が SQLite に流して固定
 [[files]]
 path = "workers/uriage/logic/src/admin.rs"
+
+# 「傭車 台数・売上」の表が読む明細
+[[files]]
+path = "workers/uriage/logic/src/detail.rs"

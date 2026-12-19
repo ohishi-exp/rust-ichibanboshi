@@ -11,6 +11,7 @@ use uriage_logic::api::RecalcQuery;
 use uriage_logic::cakephp::{CakephpError, EditableMonthsResponse, MastersResponse, OfficeMasters};
 use uriage_logic::compute::{PartnerAccum, PartnerKind, PersonAccum, PersonPartnerKey, UriageRow};
 use uriage_logic::d1::{Bind, Stmt, SCHEMA_SQL};
+use uriage_logic::detail::push_detail;
 use uriage_logic::recalc::{
     check_jobs, daily_rows, month_range, outside_editable, partner_rows, plan_month, put_needed,
     response, target_months, timestamp, Job, Period, Step, Timeline, BUMON_EMPTY, COMPUTED_SQL,
@@ -304,6 +305,17 @@ fn each_period_is_summed_with_its_own_persons() {
             ["2026-08-17", "青井", 300, 0, 1, 300, 0, 1]
         ])
     );
+    // 明細は集計に積んだ行だけ (8/16 の山﨑智は入らない)
+    assert_eq!(b.detail_key, "yosha/2026-08/eigyosho-1.ndjson.gz");
+    let detail: Vec<Value> = std::str::from_utf8(&b.detail)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let got: Vec<_> = detail.iter().map(|r| (&r["d"], &r["p"], &r["a"])).collect();
+    let want = [("2026-08-15", "山﨑智", 100), ("2026-08-17", "青井", 300)];
+    let want = want.map(|(d, p, a)| (json!(d), json!(p), json!(a)));
+    assert_eq!(got, want.each_ref().map(|(d, p, a)| (d, p, a)));
     let partners = json_rows(&b.statements[5]);
     let partners = partners.as_array().unwrap();
     assert!(!partners.is_empty() && partners.iter().all(|r| r[0] != "2026-08-16"));
@@ -922,4 +934,50 @@ fn a_first_failure_creates_the_row() {
     // synced は computed のときだけ
     batch(&mut conn, &[j.synced_statement("t2")]);
     assert_eq!(job_row(&conn)[0], json!("failed"));
+}
+
+#[test]
+fn detail_rows_carry_the_item_and_the_interoffice_mark() {
+    let mut om = office("本社", &["010"]);
+    om.other = HashMap::from([("021".to_string(), "諸富営業所".to_string())]);
+    let rows = [
+        UriageRow {
+            row_id: "20260601-7".to_string(),
+            item_n: "倉庫保管料".to_string(),
+            jippi: 50,
+            yosha_kingaku: 800,
+            seikyu_k: 1,
+            biko2: "青井".to_string(),
+            ..row("2026-06-01", 1000)
+        },
+        UriageRow {
+            kado_bumon: "021".to_string(),
+            yokoyoko: 1,
+            ..row("2026-06-02", 300)
+        },
+        // 集計に積まない行は残さない
+        UriageRow {
+            seikyu_k: 1,
+            biko2: "請求のみ".to_string(),
+            ..row("2026-06-03", 999)
+        },
+    ];
+    let mut out = Vec::new();
+    push_detail(&mut out, &rows, &om.persons_as_int_map(), &om.other);
+    let text = String::from_utf8(out).unwrap();
+    let got: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(got.len(), 2);
+    assert_eq!(
+        got[0],
+        json!({"id": "20260601-7", "d": "2026-06-01", "p": "青井", "c": "TESTCUST-0", "cn": "テスト得意先",
+               "y": "", "yn": "", "i": "倉庫保管料", "b": "青井", "u": "青井健", "k": 1,
+               "a": 1050, "j": 50, "s": 800, "o": 0})
+    );
+    assert_eq!(
+        (&got[1]["a"], &got[1]["s"], &got[1]["o"]),
+        (&json!(300), &json!(300), &json!(1))
+    );
 }
