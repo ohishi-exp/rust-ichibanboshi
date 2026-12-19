@@ -11,13 +11,15 @@
 //! R2 の put の失敗は failed にしない (status は computed のまま。次の recalc で置き直す)。
 //! 純粋部分 (段取り・文・判定) は uriage-logic の `recalc`。
 
+use std::collections::HashMap;
+
 use uriage_logic::api::{RecalcJobResult, RecalcQuery};
 use uriage_logic::cakephp::{CakephpError, CAKEPHP_VPC_BINDING};
 use uriage_logic::d1::{Stmt, D1_BINDING};
 use uriage_logic::raw::gzip;
 use uriage_logic::recalc::{
     check_jobs, month_range, outside_editable, plan_month, put_needed, response, target_months,
-    timestamp, Bucket, Job, Step, Timeline, BUMON_EMPTY, R2_BINDING, RAW_CONTENT_TYPE,
+    timestamp, Job, Step, Timeline, BUMON_EMPTY, R2_BINDING, RAW_CONTENT_TYPE,
 };
 use uriage_logic::routes::Reply;
 use uriage_logic::verify::rows_sql;
@@ -175,7 +177,13 @@ async fn run_job(
     }
 
     // 明細は raw と違って毎回置く (担当者の所属が変わると、raw が同じでも中身が変わる)
-    let detail = put_gz(&io.r2, &bucket.detail_key, &bucket.detail, &bucket, at).await;
+    let detail = put_gz(
+        &io.r2,
+        &bucket.detail_key,
+        &bucket.detail,
+        bucket.metadata(at),
+    )
+    .await;
     if let Err(stage) = detail {
         console_error!(
             "uriage recalc {} {}: detail:{stage} failed",
@@ -196,7 +204,7 @@ async fn run_job(
         return result;
     }
     let (month, eid) = (&job.month, job.eigyosho_id);
-    match put_gz(&io.r2, &bucket.key, &bucket.ndjson, &bucket, at).await {
+    match put_gz(&io.r2, &bucket.key, &bucket.ndjson, bucket.metadata(at)).await {
         Ok(()) => {
             result.raw_path = Some(bucket.key.clone());
             let synced = job.synced_statement(&timestamp(Date::now().as_millis()));
@@ -219,13 +227,12 @@ async fn fail(io: &Io, job: &Job, error: &str, at: &str) -> RecalcJobResult {
     job.failed(error)
 }
 
-/// gzip して R2 に置く (customMetadata に raw の fingerprint と computed_at)。失敗は段の名前だけ。
-async fn put_gz(
+/// gzip して R2 に置く。失敗は段の名前だけ。
+pub(crate) async fn put_gz(
     r2: &R2,
     key: &str,
     body: &[u8],
-    bucket: &Bucket,
-    at: &str,
+    custom: HashMap<String, String>,
 ) -> Result<(), &'static str> {
     let body = gzip(body).map_err(|_| "gzip")?;
     let meta = HttpMetadata {
@@ -234,7 +241,7 @@ async fn put_gz(
     };
     r2.put(key, body)
         .http_metadata(meta)
-        .custom_metadata(bucket.metadata(at))
+        .custom_metadata(custom)
         .execute()
         .await
         .map_err(|_| "put")?;

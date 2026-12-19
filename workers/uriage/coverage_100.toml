@@ -59,3 +59,7 @@ path = "workers/uriage/logic/src/admin.rs"
 # 「傭車 台数・売上」の表が読む明細
 [[files]]
 path = "workers/uriage/logic/src/detail.rs"
+
+# 自社の車の運行 (売上日計表の「売上・日計」)
+[[files]]
+path = "workers/uriage/logic/src/jisha.rs"

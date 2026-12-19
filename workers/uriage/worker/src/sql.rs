@@ -10,6 +10,7 @@ use std::time::Duration;
 use tiberius::numeric::Numeric;
 use tiberius::Row;
 use uriage_logic::compute::UriageRow;
+use uriage_logic::jisha::{jisha_row, JishaRow, JISHA_SQL};
 use uriage_logic::routes::{sql_kind, Reply};
 use uriage_logic::sqlserver::{keep_transferred, uriage_row, Cells};
 use vpc_tds::{kind_of, timeout, Conn, DbError, ErrKind, Stage, Target};
@@ -66,7 +67,24 @@ pub(crate) async fn uriage_rows(
     to: &str,
     persons: &HashMap<i32, String>,
 ) -> Result<Vec<UriageRow>, DbError> {
-    let rows = timeout(QUERY_TIMEOUT, async {
+    let rows = month_rows(conn, sql, from, to).await?;
+    let rows = rows.iter().map(|r| uriage_row(&TdsRow(r))).collect();
+    Ok(keep_transferred(rows, persons))
+}
+
+/// 自社の車の運行。
+pub(crate) async fn jisha_rows(
+    conn: &mut Conn,
+    from: &str,
+    to: &str,
+) -> Result<Vec<JishaRow>, DbError> {
+    let rows = month_rows(conn, JISHA_SQL, from, to).await?;
+    Ok(rows.iter().map(|r| jisha_row(&TdsRow(r))).collect())
+}
+
+/// `@P1` = from・`@P2` = to の 1 文を流す。
+async fn month_rows(conn: &mut Conn, sql: &str, from: &str, to: &str) -> Result<Vec<Row>, DbError> {
+    timeout(QUERY_TIMEOUT, async {
         let stream = conn
             .query(sql, &[&from, &to])
             .await
@@ -75,9 +93,7 @@ pub(crate) async fn uriage_rows(
     })
     .await
     .ok_or(query_failed(ErrKind::Timeout))?
-    .map_err(query_failed)?;
-    let rows = rows.iter().map(|r| uriage_row(&TdsRow(r))).collect();
-    Ok(keep_transferred(rows, persons))
+    .map_err(query_failed)
 }
 
 /// `/probe`: ログインして `SELECT 1` が 1 を返すか。
