@@ -6,6 +6,7 @@
 pub mod admin;
 pub mod api;
 pub mod cakephp;
+pub mod car_sections;
 pub mod compute;
 pub mod d1;
 pub mod detail;

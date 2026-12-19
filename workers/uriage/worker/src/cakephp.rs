@@ -15,6 +15,7 @@ use uriage_logic::cakephp::{
     MastersResponse, PrintJsonResponse, CAKEPHP_VPC_BINDING, EDITABLE_MONTHS_PATH, TIMEOUT_SECS,
     VPC_ORIGIN,
 };
+use uriage_logic::car_sections::{CarsResponse, CARS_PATH};
 use worker::wasm_bindgen::{JsCast, JsValue};
 use worker::{js_sys, Delay, Env, Fetcher, Method, RequestInit, RequestRedirect};
 
@@ -78,4 +79,9 @@ pub(crate) async fn print_json(
 /// `/uriage-jyuchu-display/masters-json?date=YYYY-MM-DD`
 pub(crate) async fn masters(vpc: &Fetcher, date: &str) -> Result<MastersResponse, CakephpError> {
     get(vpc, &masters_path(date)).await
+}
+
+/// `/uriage-orders/cars-json` (部署ごとの車番の一覧)
+pub(crate) async fn cars(vpc: &Fetcher) -> Result<CarsResponse, CakephpError> {
+    get(vpc, CARS_PATH).await
 }

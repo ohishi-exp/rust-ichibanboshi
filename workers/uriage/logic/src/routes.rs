@@ -24,6 +24,12 @@ pub enum Route {
     Recalc,
     /// `POST /api/uriage/jisha` (自社の車の運行を R2 に置く。token 必須)
     Jisha,
+    /// `GET /api/uriage/car-sections` (車の運行課の履歴。認可なし)
+    CarSections,
+    /// `POST /api/uriage/car-sections/sync` (token 必須)
+    CarSectionsSync,
+    /// `POST /api/uriage/car-sections/edit` (token 必須)
+    CarSectionsEdit,
     /// `POST /api/uriage/verify` (D1 の verify_jobs に書く。token 必須)
     Verify,
     /// `GET /api/uriage/verify-debug` (書かない。認可なし)
@@ -68,6 +74,9 @@ pub fn route(method: &str, path: &str) -> Route {
         "/probe" => ("POST", Route::Probe),
         "/api/uriage/recalc" => ("POST", Route::Recalc),
         "/api/uriage/jisha" => ("POST", Route::Jisha),
+        "/api/uriage/car-sections" => ("GET", Route::CarSections),
+        "/api/uriage/car-sections/sync" => ("POST", Route::CarSectionsSync),
+        "/api/uriage/car-sections/edit" => ("POST", Route::CarSectionsEdit),
         "/api/uriage/verify" => ("POST", Route::Verify),
         "/api/uriage/verify-debug" => ("GET", Route::VerifyDebug),
         "/api/uriage/admin/delete" => ("POST", Route::AdminDelete),
