@@ -284,3 +284,29 @@ pub fn makecsv_fail(e: CakephpError) -> Fail {
     }
     map_cakephp_err(e)
 }
+
+/// 車両マスタの CSV の本文の上限 (実物は約 330 行・数十 KB)。
+pub const DTAKO_CARS_MAX_BYTES: usize = 1024 * 1024;
+
+/// 車両マスタの CSV が空・大きすぎるときの 400 の本文。
+pub const DTAKO_CARS_BODY_INVALID: &str =
+    "body には車輌マスターの CSV (1 MiB まで) を送ってください";
+
+/// 車両マスタの取り込みの待ちを打ち切ったときの 502 の本文。
+pub const DTAKO_CARS_TIMEOUT: &str = "車両マスタの取り込みの応答待ちを打ち切りました (timeout)。取り込まれたかどうかは不明です (同じ CSV を送り直しても結果は同じなので、送り直してよい)";
+
+/// `POST /api/dtako/cars` の本文の大きさの検査 (中身は CakePHP が見る)。
+pub fn check_dtako_cars(len: usize) -> Result<(), Fail> {
+    if len == 0 || len > DTAKO_CARS_MAX_BYTES {
+        return Err(bad_request(DTAKO_CARS_BODY_INVALID));
+    }
+    Ok(())
+}
+
+/// 車両マスタの取り込みの送信・応答の失敗。待ちの打ち切りは [`DTAKO_CARS_TIMEOUT`]、それ以外は読みの口と同じ。
+pub fn dtako_cars_fail(e: CakephpError) -> Fail {
+    if matches!(&e, CakephpError::RequestFailed(m) if m == TIMEOUT) {
+        return Fail::new(502, DTAKO_CARS_TIMEOUT);
+    }
+    map_cakephp_err(e)
+}

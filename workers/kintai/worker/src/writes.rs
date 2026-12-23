@@ -3,6 +3,7 @@
 //! - `POST /api/kintai/timecard` — 打刻の差分の日だけを反映する (元は Cloud Run 版の `kintai_timecard::receive`)
 //! - `POST /api/kintai/wage-snapshot` — 賃金確定値の 1 か月ぶんを置き換え保存する (元は `wage_snapshot::put_wage_snapshot`)
 //! - `POST /api/dtako/autoload` — csvdata.zip を社内 CakePHP の取り込み口へ中継する (認可の後は [`crate::cakephp`])
+//! - `POST /api/dtako/cars` — 車両マスタ (`dtako_cars`) を theearth の CSV で入れ替えさせる
 //! - `POST /api/dtako/autoload-pending` — zip を付けずに取り込み口を叩き、そこに残っている CSV を取り込ませる
 //!
 //! 検査の順は **認可 → 入力 → テナント → DB**:
@@ -50,6 +51,7 @@ pub(crate) async fn serve(
         Write::DtakoAutoloadPending => crate::cakephp::autoload_pending(env).await,
         // 本文は JSON (`{"ids":[…]}`)。検査は CakePHP の中継の側
         Write::DtakoMakecsv => crate::cakephp::makecsv(req, env).await,
+        Write::DtakoCars => crate::cakephp::dtako_cars(req, env).await,
     }
 }
 
