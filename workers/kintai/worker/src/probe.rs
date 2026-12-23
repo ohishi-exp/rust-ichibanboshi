@@ -49,7 +49,10 @@ impl Route {
             Route::Read(_) | Route::Fold(_) => Reach::AnyAllowed,
             Route::Write(Write::Timecard | Write::WageSnapshot) => Reach::AnyAllowed,
             Route::Write(
-                Write::DtakoAutoload | Write::DtakoAutoloadPending | Write::DtakoMakecsv,
+                Write::DtakoAutoload
+                | Write::DtakoAutoloadPending
+                | Write::DtakoMakecsv
+                | Write::DtakoCars,
             )
             | Route::Probe
             | Route::Cakephp(_)
@@ -115,6 +118,8 @@ pub(crate) enum Write {
     DtakoAutoloadPending,
     /// 合わない運行の CSV を社内 CakePHP に ichizip へ書き出させる (dtako 管理画面の一番星突合)
     DtakoMakecsv,
+    /// 車両マスタ (`dtako_cars`) を theearth の CSV で入れ替えさせる (dtako 管理画面のインタンクのボタン)
+    DtakoCars,
 }
 
 impl Write {
@@ -126,6 +131,7 @@ impl Write {
             "/api/dtako/autoload" => Write::DtakoAutoload,
             "/api/dtako/autoload-pending" => Write::DtakoAutoloadPending,
             "/api/dtako/makecsv" => Write::DtakoMakecsv,
+            "/api/dtako/cars" => Write::DtakoCars,
             _ => return None,
         })
     }
@@ -138,6 +144,7 @@ impl Write {
             Write::DtakoAutoload => "dtako/autoload",
             Write::DtakoAutoloadPending => "dtako/autoload-pending",
             Write::DtakoMakecsv => "dtako/makecsv",
+            Write::DtakoCars => "dtako/cars",
         }
     }
 }

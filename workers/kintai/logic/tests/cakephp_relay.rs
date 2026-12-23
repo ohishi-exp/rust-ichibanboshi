@@ -4,11 +4,12 @@
 
 use kintai_logic::cakephp::{CakephpError, DTAKO_AUTOLOAD_TIMEOUT_SECS};
 use kintai_logic::cakephp_relay::{
-    autoload_fail, makecsv_fail, map_cakephp_err, material_count, material_fail, material_sql,
-    parse_autoload, parse_makecsv, synced_at, with_source_meta, CakephpRead, ReadRequest,
-    AUTOLOAD_TIMEOUT, BODY_TOO_LARGE, CAKEPHP_VPC_BINDING, DRIVER_INVALID,
-    ICHIBAN_CHECK_TIMEOUT_SECS, MAKECSV_IDS_INVALID, MAKECSV_MAX_IDS, MAKECSV_TIMEOUT,
-    MONTH_INVALID, NOT_CONFIGURED, TIMEOUT, TIMEOUT_SECS,
+    autoload_fail, check_dtako_cars, dtako_cars_fail, makecsv_fail, map_cakephp_err,
+    material_count, material_fail, material_sql, parse_autoload, parse_makecsv, synced_at,
+    with_source_meta, CakephpRead, ReadRequest, AUTOLOAD_TIMEOUT, BODY_TOO_LARGE,
+    CAKEPHP_VPC_BINDING, DRIVER_INVALID, DTAKO_CARS_BODY_INVALID, DTAKO_CARS_MAX_BYTES,
+    DTAKO_CARS_TIMEOUT, ICHIBAN_CHECK_TIMEOUT_SECS, MAKECSV_IDS_INVALID, MAKECSV_MAX_IDS,
+    MAKECSV_TIMEOUT, MONTH_INVALID, NOT_CONFIGURED, TIMEOUT, TIMEOUT_SECS,
 };
 use kintai_logic::common::Fail;
 use kintai_logic::dtako_autoload::{MaterialQuery, MAX_ZIP_BYTES, UNKO_NO_INVALID};
@@ -287,6 +288,30 @@ fn makecsv_timeout_is_unknown_and_safe_to_resend() {
     );
     assert_eq!(
         makecsv_fail(CakephpError::NotConfigured),
+        fail(503, NOT_CONFIGURED)
+    );
+}
+
+#[test]
+fn dtako_cars_body_must_be_1_byte_to_1_mib() {
+    assert_eq!(check_dtako_cars(1), Ok(()));
+    assert_eq!(check_dtako_cars(DTAKO_CARS_MAX_BYTES), Ok(()));
+    for len in [0, DTAKO_CARS_MAX_BYTES + 1] {
+        assert_eq!(
+            check_dtako_cars(len),
+            Err(fail(400, DTAKO_CARS_BODY_INVALID)),
+            "{len}"
+        );
+    }
+}
+
+#[test]
+fn dtako_cars_timeout_is_unknown_and_safe_to_resend() {
+    let f = dtako_cars_fail(CakephpError::RequestFailed(TIMEOUT.into()));
+    assert_eq!(f, fail(502, DTAKO_CARS_TIMEOUT));
+    assert!(f.body.contains("不明") && f.body.contains("送り直してよい"));
+    assert_eq!(
+        dtako_cars_fail(CakephpError::NotConfigured),
         fail(503, NOT_CONFIGURED)
     );
 }

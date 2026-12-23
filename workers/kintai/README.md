@@ -4,7 +4,7 @@
 
 - 社内 MariaDB (打刻・デジタコの生行) — 到達の確認 (PoC) の `POST /probe` と、直接読む GET の 10 本 (`/api/kintai/*` の 9 本と `/api/dtako/worktime`。オンプレ版から移した。下記)
 - Supabase の勤怠スキーマ (`kintai.*`) — 読む `GET /api/kintai/*` の 7 本 (`unko-gaps` は auth-worker の RPC で alc の etags も読む) と、書く `POST /api/kintai/{timecard,wage-snapshot}` の 2 本 (Cloud Run 版から移した。下記)
-- 社内 CakePHP (nginx) — 中継する `GET /api/kintai/{daily,pdf-json,ichiban-check}` と `POST /api/dtako/{autoload,autoload-pending,makecsv}` (autoload は ③ resetby-unko-no を含む) (daily・pdf-json・autoload はオンプレ版から移した。下記)
+- 社内 CakePHP (nginx) — 中継する `GET /api/kintai/{daily,pdf-json,ichiban-check}` と `POST /api/dtako/{autoload,autoload-pending,makecsv,cars}` (autoload は ③ resetby-unko-no を含む) (daily・pdf-json・autoload はオンプレ版から移した。下記)
 - D1 (`KINTAI_RESTRAINT_DB`) — 拘束サマリの `PUT /api/restraint/summaries` と `GET /api/restraint/{wage-source,synced-months}` (オンプレ版の SQLite から移した。下記)
 - fold (Supabase + auth-worker の RPC。社内 MariaDB は読まない) — `GET`/`POST /api/kintai/recalc`・`POST /api/kintai/timecard/window`・`GET /api/kintai/stale-months` の 4 本 (Cloud Run 版から移した。下記) と、診断の `GET /api/kintai/alc-events` (fold が読む 1 人ぶんの alc の行と勤務)・休息の開始の補正の `GET`/`PUT /api/kintai/rest-start-overrides` (theearth の管理表に合わせ、休息直前の運転を速度データの最後の動きで終える。migration 011)
 
@@ -157,7 +157,7 @@ Service Binding を持つ Worker からだけ呼べる。実機の確認は `wra
 
 - `timecard/diff` (POST)
 
-## 社内 CakePHP を中継する口 (`GET /api/kintai/{daily,pdf-json,ichiban-check}`・`POST /api/dtako/{autoload,autoload-pending,makecsv}`)
+## 社内 CakePHP を中継する口 (`GET /api/kintai/{daily,pdf-json,ichiban-check}`・`POST /api/dtako/{autoload,autoload-pending,makecsv,cars}`)
 
 オンプレ版 (root の `src/routes/kintai.rs` の `daily`・`pdf_json`、`src/routes/dtako_autoload.rs` の `autoload`) の口を移した。CakePHP へは
 Workers VPC の VPC Service (HTTP、binding `KINTAI_CAKEPHP_VPC`) で直接届く (中継の持ち手がオンプレ版の rust から Worker に変わるだけで、
@@ -172,6 +172,7 @@ CakePHP は使い続ける)。URL・クエリ (`recalc=0` の固定)・multipart
 | `POST /api/dtako/autoload?unko_no=&file_name=&preview=&reset_timecard=` | **`X-Kintai-Write-Token`** (`preview=true` も) | 認可 → Query → 本文の上限 (20 MiB) → `unko_no` (12 桁以上の数字) → 本文が空 | ② `POST /dtako-events/autoload` (multipart: `api=1`・`file[]` (`application/x-zip-compressed` 固定))。② が 2xx で `reset_timecard=true` なら ① 社内 MariaDB で材料を数え、1 件以上なら ③ `POST /time-card-dtako/resetby-unko-no/<unko_no>` (`api=1`) | オンプレ版と同じ JSON (`http_status`・`location`・`response_excerpt`・`reset_*`・`dtako_events_count`) |
 | `GET /api/kintai/ichiban-check?month=` | なし | Query → `month` | `GET /dtako-ichizip-kintai/dtako-ichiban-check-json?month=` (一番星×デジタコの突合。オンプレ版には無い口) | CakePHP の JSON をそのまま |
 | `POST /api/dtako/makecsv` | **`X-Kintai-Write-Token`** | 認可 → 本文 `{"ids":[…]}` (`dtako_rows.id` = 12〜24 桁の数字、1〜500 件。`ids` 以外のキーは送らない) | `POST /dtako-rows/makecsv-json` (本文は JSON)。CakePHP が合わない運行の CSV を ichizip の取り込みフォルダへ書き出す (同じ id は同じファイルを上書き)。**CakePHP 側は認証も CSRF も免除で、担保は網 (VPC) とこの token だけ** | CakePHP の JSON (id ごとの結果) をそのまま |
+| `POST /api/dtako/cars` | **`X-Kintai-Write-Token`** | 認可 → 本文 (theearth の車輌マスターの CSV。Shift_JIS のまま、1 バイト〜1 MiB) | `POST /dtako-cars/autoload` (本文は CSV のまま、`text/csv`)。CakePHP が車両マスタ `dtako_cars` を 1 つの transaction で入れ替える (失敗すれば何も変わらない)。**CakePHP 側は認証も CSRF も免除で、担保は網 (VPC) とこの token だけ** | CakePHP の JSON (`imported`・`added`・`removed`) をそのまま。CSV が不正なら CakePHP の 422 が 502 になり、理由が本文に載る |
 | `POST /api/dtako/autoload-pending` | **`X-Kintai-Write-Token`** | 認可だけ (Query・本文は読まない) | ② `POST /dtako-events/autoload` を zip 無し (multipart: `api=1` だけ) で。CakePHP は取り込み口 (`files/dtako_csv/`) に残っている CSV を取り込む (オンプレ側が許容している動き)。**`unko_no` で 1 件を名指ししない一括の口** — 押せるのは relay の `KINTAI_COMP_ID` の会社の閲覧者 (dtako 管理画面のインタンクのボタン) | `status`・`body_excerpt`・`location` (CakePHP の応答をそのまま。成否の証明にはならない) |
 
 | 結果 | status | 本文 (平文) | オンプレ版 |
@@ -555,6 +556,7 @@ dtako の会社ごとに Supabase / alc のテナントが違う。呼び手 (re
 | `POST /api/dtako/autoload-pending` | 社内 CakePHP | **403** |
 | `GET /api/kintai/{daily,pdf-json,ichiban-check}` | 社内 CakePHP | **403** |
 | `POST /api/dtako/makecsv` | 社内 CakePHP | **403** |
+| `POST /api/dtako/cars` | 社内 CakePHP | **403** |
 | `GET /api/kintai/{events,rest-diff,reading-dates,tail-gap-probe,day-events}`・`GET /api/dtako/worktime` | 社内 MariaDB | **403** |
 | `GET /api/kintai/{kosoku-daily,version,timecard/drivers,timecard/events}` | 社内 MariaDB | **403** |
 | `PUT /api/restraint/summaries`・`GET /api/restraint/{wage-source,synced-months}` | D1 | **403** |

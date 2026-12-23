@@ -5,6 +5,7 @@
 //! - `GET /api/kintai/pdf-json?month=[&driver=]` — 認可なし。`recalc=0` 固定で中継
 //! - `GET /api/kintai/ichiban-check?month=` — 認可なし。一番星×デジタコの突合の JSON を中継
 //! - `POST /api/dtako/makecsv` — **書き込みの口**。本文 `{"ids":[…]}` で、合わない運行の CSV を ichizip へ書き出させる
+//! - `POST /api/dtako/cars` — **書き込みの口**。本文の CSV (theearth の車輌マスター) で `dtako_cars` を入れ替えさせる
 //! - `POST /api/dtako/autoload?unko_no=&file_name=&preview=&reset_timecard=` — **書き込みの口** (`preview=true` も)。
 //!   順は **認可 → 入力 → binding → 段取り** (② autoload → ② が 2xx なら ① MariaDB で材料を数える → 1 件以上なら ③ reset)
 //!
@@ -21,12 +22,13 @@ use futures_util::future::{select, Either};
 use kintai_logic::cakephp::{
     autoload_multipart, autoload_response, is_success, join, parse_json, reset_multipart,
     reset_timecard_path, status_error, CakephpError, DtakoAutoloadResponse, Multipart,
-    ResetTimecardResponse, AUTOLOAD_PATH, DTAKO_AUTOLOAD_TIMEOUT_SECS, MAKECSV_PATH,
+    ResetTimecardResponse, AUTOLOAD_PATH, DTAKO_AUTOLOAD_TIMEOUT_SECS, DTAKO_CARS_PATH,
+    MAKECSV_PATH,
 };
 use kintai_logic::cakephp_relay::{
-    autoload_fail, makecsv_fail, map_cakephp_err, material_count, material_fail, material_sql,
-    parse_autoload, parse_makecsv, ReadRequest, CAKEPHP_VPC_BINDING, TIMEOUT, TIMEOUT_SECS,
-    VPC_ORIGIN,
+    autoload_fail, check_dtako_cars, dtako_cars_fail, makecsv_fail, map_cakephp_err,
+    material_count, material_fail, material_sql, parse_autoload, parse_makecsv, ReadRequest,
+    CAKEPHP_VPC_BINDING, TIMEOUT, TIMEOUT_SECS, VPC_ORIGIN,
 };
 use kintai_logic::common::{mariadb_unconfigured, Fail};
 use kintai_logic::dtako_autoload::{run, AutoloadIo, MaterialQuery};
@@ -162,6 +164,27 @@ pub(crate) async fn makecsv(req: &mut Request, env: &Env) -> Result<serde_json::
         return Err(makecsv_fail(status_error(reply.status, &text)));
     }
     parse_json(&reply.body).map_err(makecsv_fail)
+}
+
+/// 車両マスタ (`dtako_cars`) の入れ替え。認可 (403 / 503) は [`crate::writes::serve`] が先に済ませる → 本文の大きさ (400) →
+/// binding (503) → CSV をそのまま POST (待ちは autoload と同じ 120 秒) → 非 2xx は 502 (CakePHP の理由が載る)、
+/// 2xx は CakePHP の JSON (件数・増えた車・消えた車) を素通し。
+pub(crate) async fn dtako_cars(req: &mut Request, env: &Env) -> Result<serde_json::Value, Fail> {
+    let body = req
+        .bytes()
+        .await
+        .map_err(|_| Fail::new(400, "Failed to buffer the request body"))?;
+    check_dtako_cars(body.len())?;
+    let vpc = fetcher(env).ok_or_else(|| dtako_cars_fail(CakephpError::NotConfigured))?;
+    let limit = Duration::from_secs(DTAKO_AUTOLOAD_TIMEOUT_SECS);
+    let csv = Some(("text/csv", body.as_slice()));
+    let reply = send(&vpc, Method::Post, DTAKO_CARS_PATH, csv, limit).await;
+    let reply = reply.map_err(dtako_cars_fail)?;
+    if !is_success(reply.status) {
+        let text = String::from_utf8_lossy(&reply.body);
+        return Err(dtako_cars_fail(status_error(reply.status, &text)));
+    }
+    parse_json(&reply.body).map_err(dtako_cars_fail)
 }
 
 /// ② ③ は VPC の HTTP、① は社内 MariaDB (他の口と同じ接続・資格情報)。

@@ -150,6 +150,10 @@ pub const ICHIBAN_CHECK_PATH: &str = "/dtako-ichizip-kintai/dtako-ichiban-check-
 /// 同じ id を送り直すと同じファイルを上書きする。
 pub const MAKECSV_PATH: &str = "/dtako-rows/makecsv-json";
 
+/// 車両マスタ (`dtako_cars`) を theearth の車輌マスターの CSV で入れ替える口 (本文は CSV の生のバイト列)。**書き込み**。
+/// CakePHP が 1 つの transaction で入れ替えるので、失敗すれば何も変わらず、同じ CSV を送り直しても結果は同じ。
+pub const DTAKO_CARS_PATH: &str = "/dtako-cars/autoload";
+
 /// ③ の相対パス。URL は CakePHP の `postLink` が生成するものと同じ形。**DashedRoute なので
 /// action は `resetby-unko-no`** (controller は `time-card-dtako`)。`unko_no` は呼び出し前に
 /// 数字のみと確定済みなので percent-encode は不要。
