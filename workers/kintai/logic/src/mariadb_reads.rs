@@ -7,6 +7,7 @@
 //! DB との往復 (接続・認証・クエリ) は worker crate が持つ。
 
 use chrono::{DateTime, Duration, NaiveDate};
+use kintai_dtako::day::{day_range, parse_date, DATE_INVALID};
 use kintai_kosoku::kintai_reading_dates::{reading_dates, MAX_READING_DATES};
 use kintai_kosoku::kintai_rest_diff::{rest_diff, MAX_REST_DIFF};
 use kintai_kosoku::kintai_tail_gap_probe::tail_gap_probe;
@@ -43,6 +44,8 @@ pub enum MariadbRead {
 struct EventsQuery {
     month: Option<String>,
     driver: Option<String>,
+    /// reading-dates だけが見る。
+    date: Option<String>,
     #[serde(rename = "view")]
     _view: Option<String>,
 }
@@ -92,10 +95,12 @@ impl MariadbRead {
     /// クエリ文字列を検査する。順と 400 の文言は元の handler と同じ:
     /// - events: `is_valid_month` → `driver` 必須
     /// - rest-diff・reading-dates: `month_range` (翌月 2 日まで) → `driver` 任意 (`driver=` の空は 400)
+    /// - reading-dates に `date` (`YYYY-MM-DD`) があれば、月ではなくその 1 日 `[0:00, 翌日 0:00)` だけを読む
+    ///   (`month` は見ない)。全乗務員の一覧を定期的に引く呼び手が、社内の DB を月単位で読まないため
     /// - tail-gap-probe: `exact_month_range` (翌月初まで) → `driver` 任意
     pub fn parse(self, query: &str) -> Result<Request, Fail> {
         let q: EventsQuery = parse_query(query)?;
-        let month = q.month.unwrap_or_default();
+        let mut month = q.month.unwrap_or_default();
         let (window, driver) = match self {
             MariadbRead::Events => {
                 if !is_valid_month(&month) {
@@ -106,10 +111,14 @@ impl MariadbRead {
                 (month_range(&month), Some(driver))
             }
             MariadbRead::RestDiff | MariadbRead::ReadingDates | MariadbRead::TailGapProbe => {
-                let window = if self == MariadbRead::TailGapProbe {
-                    exact_month_range(&month)
-                } else {
-                    month_range(&month)
+                let window = match (self, &q.date) {
+                    (MariadbRead::ReadingDates, Some(date)) => {
+                        let day = parse_date(date).ok_or_else(|| bad_request(DATE_INVALID))?;
+                        month = day.format("%Y-%m").to_string();
+                        Some(day_range(day))
+                    }
+                    (MariadbRead::TailGapProbe, _) => exact_month_range(&month),
+                    _ => month_range(&month),
                 };
                 let Some(window) = window else {
                     return Err(bad_request(MONTH_MSG));

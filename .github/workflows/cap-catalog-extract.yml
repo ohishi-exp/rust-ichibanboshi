@@ -11,3 +11,6 @@ jobs:
     uses: ippoan/ci-workflows/.github/workflows/catalog-extract.yml@main
     with:
       language: rust
+      # 既定は毎日動く nightly。rustc 12-28 版で asn1-rs 0.7.2 (依存) が E0308 でコンパイルできなくなったので、
+      # 通っていた版に止める。asn1-rs が直った版に上がるか nightly 側が戻ったら、この行を消す
+      rust_toolchain: nightly-2026-12-22

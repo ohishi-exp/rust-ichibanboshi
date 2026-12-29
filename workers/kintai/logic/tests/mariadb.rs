@@ -116,6 +116,27 @@ fn optional_driver_reads_use_their_windows() {
 }
 
 #[test]
+fn reading_dates_can_be_narrowed_to_one_day() {
+    // 月末の日も翌日 0:00 まで。`month` は見ず、応答の month はその日の月になる
+    let req = MariadbRead::ReadingDates
+        .parse("date=2026-12-31&month=x")
+        .unwrap();
+    assert_eq!(
+        (req.month.as_str(), req.from.as_str(), req.to.as_str()),
+        ("2026-12", "2026-12-31 00:00:00", "2027-01-01 00:00:00")
+    );
+    for q in ["date=", "date=2026-02-30", "date=2026-02&month=2026-02"] {
+        let err = MariadbRead::ReadingDates.parse(q);
+        assert_eq!(err, Err(bad("date は YYYY-MM-DD で指定してください")));
+    }
+    // ほかの口は date を見ない (月の窓のまま)
+    let req = MariadbRead::RestDiff
+        .parse("date=2026-12-31&month=2026-06")
+        .unwrap();
+    assert_eq!(req.to, "2026-07-02 00:00:00");
+}
+
+#[test]
 fn optional_driver_reads_reject_bad_month_then_bad_driver() {
     for read in [
         MariadbRead::RestDiff,

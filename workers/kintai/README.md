@@ -54,7 +54,7 @@ Service Binding を持つ Worker からだけ呼べる。実機の確認は `wra
 |---|---|---|---|---|
 | `events` | `month` (`is_valid_month`)・`driver` **必須** | `EVENTS_SQL` | `month_range` = `[月初, 翌月 2 日)` | `{rows}` (7 キー) |
 | `rest-diff` | `month`・`driver` 任意 | `REST_EVENTS_SQL` | `month_range` | `kintai_rest_diff::rest_diff` の結果 + `month`・`driver`・`from`・`to`・`max_items` |
-| `reading-dates` | `month`・`driver` 任意 | `OPERATION_READING_DATES_SQL` | `month_range` | `kintai_reading_dates::reading_dates` の結果 + 同上 |
+| `reading-dates` | `month`・`driver` 任意。`date` (`YYYY-MM-DD`) があれば `month` の代わりにその 1 日だけ | `OPERATION_READING_DATES_SQL` | `month_range` (`date` なら `[その日 0:00, 翌日 0:00)`) | `kintai_reading_dates::reading_dates` の結果 + 同上 |
 | `tail-gap-probe` | `month`・`driver` 任意 | `ALL_EVENTS_SQL` (乗務員の絞りは Rust 側) | `exact_month_range` = `[月初, 翌月初)` | `kintai_tail_gap_probe::tail_gap_probe` の結果。`expected` = min(月末, JST の今日 − 1 日)。今日は Worker が `Date.now()` から作って渡す |
 
 | 結果 | status | 本文 (平文) |
